@@ -1,0 +1,29 @@
+diff --git a/src/SPU.cpp b/src/SPU.cpp
+index e1d49f96..fea5238f 100644
+--- a/src/SPU.cpp
++++ b/src/SPU.cpp
+@@ -1019,7 +1019,7 @@ void SPU::Mix(u32 spucycles)
+     if (BlipTimer >= 512 * 128)
+         BufferAudio();
+ 
+-    NDS.ScheduleEvent(Event_SPU, true, MixInterval, 0, MixInterval >> 1);
++    NDS.ScheduleEvent(Event_SPU, true, (s32) (MixInterval * Slowdown), 0, MixInterval >> 1);
+ }
+ 
+ void SPU::BufferAudio()
+diff --git a/src/SPU.h b/src/SPU.h
+index 34af364e..9e852214 100644
+--- a/src/SPU.h
++++ b/src/SPU.h
+@@ -279,6 +279,11 @@ private:
+     s16 OutputLastSamples[2];
+ 
+     u32 MixInterval;
++public:
++    // Fliperama: how many times slower than the emulated console the sound hardware runs.
++    // Used while fast-forwarding, so that sound keeps playing in real time.
++    double Slowdown = 1.0;
++private:
+ 
+     Platform::Mutex* AudioLock;
+ 

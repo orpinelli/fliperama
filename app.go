@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-//go:embed web sistemas.json
+//go:embed web sistemas.json nucleos/melondsds.gz
 var arquivos embed.FS
 
 type Dados struct {
@@ -25,6 +25,8 @@ type Dados struct {
 	Segundos  map[string]int64 `json:"segundos"`
 	// teclas escolhidas pelo usuário: videogame (ou "atalhos"), botão, tecla
 	Teclas map[string]map[string]string `json:"teclas,omitempty"`
+	// versão do núcleo próprio de DS que não funcionou neste computador
+	NucleoRuim string `json:"nucleoRuim,omitempty"`
 }
 
 type App struct {
@@ -48,6 +50,7 @@ type App struct {
 	aviso         medidasAviso // idem
 	verSaves      int          // idem: número do último pedido da lista de saves; 0 quando fechada
 	pedidos       int          // idem
+	usandoNucleo  string       // idem: versão do núcleo próprio em uso
 	pad           string       // idem: controle conectado
 	partida       *partida     // idem
 	impMu         sync.Mutex   // uma importação por vez
@@ -256,8 +259,19 @@ func (a *App) jogar(id string) error {
 			a.erro = "O emulador fechou logo ao abrir. Confira se o jogo está completo e se a BIOS está na pasta."
 		}
 		a.salvar()
+		denovo := err != nil && durou < 12*time.Second && s.ID == "nds" && a.usandoNucleo != ""
+		if denovo { // o núcleo próprio falhou: guarda isso e abre com o oficial
+			a.dados.NucleoRuim, a.painelPronto, a.erro = a.usandoNucleo, a.painelVp != nil, ""
+			a.salvar()
+		}
 		a.mu.Unlock()
 		a.log("fechou %s após %s: %v", id, durou.Round(time.Second), err)
+		if denovo {
+			a.log("núcleo com som em tempo real falhou; usando o oficial")
+			if err := a.jogar(id); err == nil {
+				return
+			}
+		}
 		voltarAoFliperama()
 	}()
 	return nil

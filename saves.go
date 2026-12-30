@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,6 +23,7 @@ type partida struct {
 	c        *exec.Cmd
 	entrada  io.WriteCloser
 	resposta chan string
+	prova    atomic.Int64 // até este instante, uma captura confirma uma ordem, e não pede a lista
 	reabrir  *exec.Cmd
 	fim      chan struct{}
 	retro    bool
@@ -124,6 +126,14 @@ func (a *App) vigiarPedidos(p *partida) {
 		if its, _ := os.ReadDir(a.dirPedido()); len(its) > 0 {
 			time.Sleep(60 * time.Millisecond)
 			limparPasta(a.dirPedido())
+			if time.Now().UnixMilli() < p.prova.Swap(0) {
+				select {
+				case p.resposta <- "ok":
+				default:
+				}
+				a.log("ordem confirmada pela captura")
+				continue
+			}
 			a.mu.Lock()
 			a.pedidos++
 			a.verSaves = a.pedidos // cada pedido abre a lista de novo, mesmo que ela pareça aberta
@@ -279,10 +289,19 @@ func (a *App) carregarSave(n string) error {
 	default:
 	}
 	a.continuar()
+	// no Windows, a resposta escrita do RetroArch nem sempre chega; a captura pedida em seguida
+	// prova que ele recebeu e cumpriu as ordens
+	p.prova.Store(time.Now().Add(2500 * time.Millisecond).UnixMilli())
 	err := p.ordem("LOAD_STATE_SLOT " + n)
+	time.AfterFunc(300*time.Millisecond, func() { // em outro quadro, para não se perder na carga
+		if p.prova.Load() != 0 {
+			p.ordem("SCREENSHOT")
+		}
+	})
 	if err == nil {
 		select {
 		case <-p.resposta:
+			p.prova.Store(0)
 			a.log("carregou o save %s", n)
 			if i, e := os.Stat(a.arquivoSave(n)); e == nil {
 				p.ordem("SHOW_MSG De volta ao save de " + i.ModTime().Format("02/01/2006 às 15:04"))
@@ -290,9 +309,10 @@ func (a *App) carregarSave(n string) error {
 			return nil
 		case <-p.fim:
 			return nil
-		case <-time.After(4 * time.Second):
+		case <-time.After(2500 * time.Millisecond):
 		}
 	}
+	p.prova.Store(0)
 	// sem resposta: fecha e abre de novo já nesse save
 	a.log("o emulador não respondeu; reabrindo no save %s (%v)", n, err)
 	p.mu.Lock()

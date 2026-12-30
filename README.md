@@ -90,6 +90,12 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o F
 O repositório é público para leitura. Sugestões podem ser enviadas por *pull request*, a
 partir de um *fork*; só entram no projeto depois de aprovadas pelo dono do repositório.
 
+## Som ao acelerar (Nintendo DS)
+
+Nos jogos de DS, a música continua na velocidade normal quando o jogo é acelerado (até 4x). Para
+isso, o Fliperama usa um núcleo próprio, derivado do melonDS DS; a mudança e o código estão em
+[`nucleos`](nucleos). Se ele não funcionar no computador, o núcleo oficial é usado no lugar.
+
 ## Avisos
 
 Projeto pessoal e gratuito, sem ligação com Sony, Nintendo, Sega, Microsoft ou os autores dos

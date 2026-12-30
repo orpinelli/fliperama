@@ -1,0 +1,35 @@
+# Núcleo de Nintendo DS com som em tempo real
+
+`melondsds.gz` é o [melonDS DS](https://github.com/JesseTG/melonds-ds) 1.4.0, de Jesse Talavera,
+baseado no [melonDS](https://github.com/melonDS-emu/melonDS), com uma mudança: ao acelerar o jogo,
+a música e os efeitos continuam na velocidade e no tom normais.
+
+O núcleo é licenciado pela **GPL-3.0**. O código correspondente é o das versões abaixo com os dois
+arquivos `.patch` desta pasta:
+
+| Projeto | Versão | Mudança |
+|---|---|---|
+| melonDS DS | `f394adbacb5722ee97c1b37c8064da9a25818310` | `melonds-ds.patch` |
+| melonDS | `16f127dbb587a73371827ce79689c5d237c4b59b` | `melonds.patch` |
+
+## Como funciona
+
+Os jogos de DS que usam a biblioteca de som da Nintendo tocam a música nota a nota, a partir de um
+relógio de 192 vezes por segundo guardado na memória do console. Durante a aceleração, o núcleo
+atrasa esse relógio e o circuito de som na mesma proporção em que o jogo acelera, conforme a
+velocidade realmente alcançada. Jogos que controlam o som de outra forma não são alterados. Os
+saves feitos durante a aceleração guardam o relógio normal.
+
+## Como compilar
+
+```sh
+git clone https://github.com/JesseTG/melonds-ds && cd melonds-ds
+git checkout f394adbacb5722ee97c1b37c8064da9a25818310
+git apply caminho/melonds-ds.patch
+cmake -B build -DCMAKE_BUILD_TYPE=Release        # baixa o melonDS em build/_deps/melonds-src
+git -C build/_deps/melonds-src apply caminho/melonds.patch
+cmake --build build
+```
+
+Para Windows, use o mingw-w64 (variante posix), com ligação estática. Depois, compacte a DLL com
+`gzip -9` como `melondsds.gz`.

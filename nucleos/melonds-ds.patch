@@ -1,0 +1,276 @@
+diff --git a/src/libretro/CMakeLists.txt b/src/libretro/CMakeLists.txt
+index d8b1062..62c2ca0 100644
+--- a/src/libretro/CMakeLists.txt
++++ b/src/libretro/CMakeLists.txt
+@@ -46,6 +46,7 @@ add_library(melondsds_libretro ${LIBRARY_TYPE}
+     console/dsi.hpp
+     constants.hpp
+     core/core.cpp
++    core/realtimesound.cpp
+     core/core.hpp
+     core/tasks.cpp
+     core/test.cpp
+diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
+index df32f07..aef46fc 100644
+--- a/src/libretro/core/core.cpp
++++ b/src/libretro/core/core.cpp
+@@ -255,6 +255,7 @@ void MelonDsDs::CoreState::Run() noexcept {
+             // which is then drawn to the screen by _renderState.Render
+             {
+                 ZoneScopedN("NDS::RunFrame");
++                _realTimeSound.Update(nds);
+                 nds.RunFrame();
+             }
+ 
+@@ -1019,6 +1020,9 @@ bool MelonDsDs::CoreState::Serialize(std::span<std::byte> data) const noexcept {
+         return false;
+     }
+ 
++    // A state saved while fast-forwarding must load at normal speed, in any core
++    RealTimeSound::NormalClock normalClock(_realTimeSound, *Console);
++
+     if (_savestateSize) {
+         // If we know how big the savestate for this game should be...
+         melonDS::Savestate state(data.data(), data.size(), true);
+@@ -1041,6 +1045,7 @@ bool MelonDsDs::CoreState::Serialize(std::span<std::byte> data) const noexcept {
+ }
+ 
+ bool MelonDsDs::CoreState::Unserialize(std::span<const std::byte> data) noexcept {
++    _realTimeSound.Forget();
+     ZoneScopedN(TracyFunction);
+     if (_messageScreen)
+         return false;
+diff --git a/src/libretro/core/core.hpp b/src/libretro/core/core.hpp
+index bb52319..458149d 100644
+--- a/src/libretro/core/core.hpp
++++ b/src/libretro/core/core.hpp
+@@ -35,6 +35,7 @@
+ #include "../sram.hpp"
+ #include "net/net.hpp"
+ #include "net/mp.hpp"
++#include "realtimesound.hpp"
+ #include "std/span.hpp"
+ 
+ struct retro_game_info;
+@@ -169,6 +170,7 @@ namespace MelonDsDs {
+         CoreOptionVisibility _optionVisibility {};
+         ScreenLayoutData _screenLayout {};
+         InputState _inputState {};
++        RealTimeSound _realTimeSound {};
+         MicrophoneState _micState {};
+         RenderStateWrapper _renderState {};
+         MpState _mpState {};
+diff --git a/src/libretro/core/realtimesound.cpp b/src/libretro/core/realtimesound.cpp
+new file mode 100644
+index 0000000..0170f3e
+--- /dev/null
++++ b/src/libretro/core/realtimesound.cpp
+@@ -0,0 +1,154 @@
++// Real-time sound while fast-forwarding. Added by Fliperama, https://github.com/orpinelli/fliperama
++// SPDX-License-Identifier: GPL-3.0-or-later
++#include "realtimesound.hpp"
++
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++#include <cstring>
++
++#include <NDS.h>
++#include <libretro.h>
++
++#include "../environment.hpp"
++
++using namespace melonDS;
++
++namespace {
++    // Nintendo's sound library updates the music every 0xAA8 ticks (192 times per second), from a
++    // periodic OS alarm kept in the ARM7's RAM:
++    //   0 handler, 4 argument, 8 tag, 12 next trigger (64-bit), 20 previous, 24 next,
++    //   28 period (64-bit), 36 start (64-bit)
++    constexpr u32 SOUND_PERIOD = 0xAA8;
++    constexpr u32 PERIOD_OFFSET = 28;
++    constexpr u32 ALARM_SIZE = 44;
++    constexpr u32 ARM7_WRAM = 0x03800000;
++    constexpr double MAX_FACTOR = 16.0;
++    constexpr double FRAME_RATE = 59.8260982880808;
++    constexpr double FIRST_GUESS = 2.0;
++    constexpr unsigned MIN_FRAMES = 12;
++
++    u32 Read32(const u8* p) noexcept { u32 v; memcpy(&v, p, 4); return v; }
++    u64 Read64(const u8* p) noexcept { u64 v; memcpy(&v, p, 8); return v; }
++
++    /// The game finds the next trigger from the start time and the period. Starting over from
++    /// the trigger that's already set keeps the rhythm unbroken when the period changes.
++    void SetPeriod(u8* alarm, u32 period) noexcept {
++        if (Read32(alarm + PERIOD_OFFSET) == period)
++            return;
++        memcpy(alarm + PERIOD_OFFSET, &period, sizeof(period));
++        memcpy(alarm + 36, alarm + 12, sizeof(u64));
++    }
++
++    bool IsSoundAlarm(const u8* p, u32 period) noexcept {
++        const u32 handler = Read32(p);
++        const u64 fire = Read64(p + 12), start = Read64(p + 36);
++        return Read64(p + PERIOD_OFFSET) == period && handler >= 0x037F8000 && handler < 0x03810000 && fire >= start;
++    }
++}
++
++/// How many times faster than normal the console is really running.
++/// The frontend's limit isn't always reached, and it may not have one.
++double MelonDsDs::RealTimeSound::Speed() noexcept {
++    if (!retro::is_fastforwarding().value_or(false)) {
++        _frames = 0;
++        return 1.0;
++    }
++
++    double limit = 0.0;
++    const auto throttle = retro::get_throttle_state();
++    if (throttle && throttle->mode == RETRO_THROTTLE_FAST_FORWARD && throttle->rate > 0)
++        limit = throttle->rate / FRAME_RATE;
++
++    const auto now = std::chrono::steady_clock::now();
++    const unsigned slot = _frames % _times.size();
++    const unsigned known = std::min<unsigned>(_frames, _times.size());
++    const auto oldest = _times[known == _times.size() ? slot : 0];
++    _times[slot] = now;
++    ++_frames;
++
++    double speed = limit > 0.0 ? limit : FIRST_GUESS;
++    if (known >= MIN_FRAMES) {
++        const double elapsed = std::chrono::duration<double>(now - oldest).count();
++        speed = elapsed > 0.0 ? known / elapsed / FRAME_RATE : MAX_FACTOR;
++        if (limit > 0.0 && speed > limit * 0.97)
++            speed = limit; // Close enough; a steady speed sounds better
++    }
++
++    speed = std::clamp(speed, 1.0, MAX_FACTOR);
++    if (_factor > 1.0 && std::abs(speed / _factor - 1.0) < 0.02)
++        return _factor; // Not worth a change
++
++    return speed;
++}
++
++u8* MelonDsDs::RealTimeSound::Period(NDS& nds) const noexcept {
++    return _alarm ? nds.ARM7WRAM + _alarm + PERIOD_OFFSET : nullptr;
++}
++
++void MelonDsDs::RealTimeSound::Forget() noexcept {
++    _alarm = 0;
++    _nextSearch = 0;
++}
++
++void MelonDsDs::RealTimeSound::FindAlarm(NDS& nds) noexcept {
++    _alarm = 0;
++    for (u32 i = 4; i + ALARM_SIZE <= nds.ARM7WRAMSize; i += 4) {
++        const u8* p = nds.ARM7WRAM + i;
++        if (!IsSoundAlarm(p, SOUND_PERIOD))
++            continue;
++
++        // The game reschedules it by whole periods, so a leftover copy on the stack won't match
++        if ((Read64(p + 12) - Read64(p + 36)) % SOUND_PERIOD == 0) {
++            _alarm = i;
++            return;
++        }
++    }
++}
++
++void MelonDsDs::RealTimeSound::Update(NDS& nds) noexcept {
++    const double factor = Speed();
++    const u32 slowPeriod = static_cast<u32>(std::lround(SOUND_PERIOD * factor));
++
++    if (_alarm) {
++        // Did the game replace this memory (e.g. on a soft reset)?
++        const u32 period = Read32(Period(nds));
++        const u32 expected = static_cast<u32>(std::lround(SOUND_PERIOD * _factor));
++        if (period != expected || !IsSoundAlarm(nds.ARM7WRAM + _alarm, period))
++            Forget();
++    }
++
++    if (!_alarm && factor > 1.0) {
++        if (_nextSearch == 0) {
++            FindAlarm(nds);
++            _nextSearch = 30;
++        }
++        --_nextSearch;
++    }
++
++    if (_alarm) {
++        SetPeriod(nds.ARM7WRAM + _alarm, slowPeriod);
++        nds.SPU.Slowdown = factor;
++        _factor = factor;
++        if (factor == 1.0)
++            _nextSearch = 0;
++    }
++    else {
++        // Slowing just the sound hardware would ruin the music of games that time it another way
++        nds.SPU.Slowdown = 1.0;
++        _factor = 1.0;
++    }
++}
++
++MelonDsDs::RealTimeSound::NormalClock::NormalClock(const RealTimeSound& sound, NDS& nds) noexcept {
++    if (sound._alarm && sound._factor > 1.0) {
++        _period = sound.Period(nds);
++        _value = Read32(_period);
++        memcpy(_period, &SOUND_PERIOD, sizeof(SOUND_PERIOD));
++    }
++}
++
++MelonDsDs::RealTimeSound::NormalClock::~NormalClock() noexcept {
++    if (_period)
++        memcpy(_period, &_value, sizeof(_value));
++}
+diff --git a/src/libretro/core/realtimesound.hpp b/src/libretro/core/realtimesound.hpp
+new file mode 100644
+index 0000000..f1c3aab
+--- /dev/null
++++ b/src/libretro/core/realtimesound.hpp
+@@ -0,0 +1,48 @@
++// Real-time sound while fast-forwarding. Added by Fliperama, https://github.com/orpinelli/fliperama
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include <array>
++#include <chrono>
++#include <cstdint>
++
++namespace melonDS {
++    class NDS;
++}
++
++namespace MelonDsDs {
++    /// While the frontend fast-forwards, slows the sound hardware down by the same factor,
++    /// together with the timer that drives the sequencer in games using Nintendo's sound library.
++    /// To the player, music and effects keep their normal speed and pitch as the game speeds up.
++    class RealTimeSound {
++    public:
++        /// Call once per frame, before the console runs.
++        void Update(melonDS::NDS& nds) noexcept;
++
++        /// Call when the console's memory is replaced.
++        void Forget() noexcept;
++
++        /// Puts the sequencer's timer back to normal for as long as it lives.
++        class NormalClock {
++        public:
++            NormalClock(const RealTimeSound& sound, melonDS::NDS& nds) noexcept;
++            ~NormalClock() noexcept;
++            NormalClock(const NormalClock&) = delete;
++            NormalClock& operator=(const NormalClock&) = delete;
++        private:
++            uint8_t* _period = nullptr;
++            uint32_t _value = 0;
++        };
++
++    private:
++        [[nodiscard]] uint8_t* Period(melonDS::NDS& nds) const noexcept;
++        double Speed() noexcept;
++        void FindAlarm(melonDS::NDS& nds) noexcept;
++
++        double _factor = 1.0;
++        uint32_t _alarm = 0; ///< Offset of the timer in the ARM7's RAM, 0 if unknown
++        unsigned _nextSearch = 0;
++        unsigned _frames = 0; ///< Frames since fast-forwarding began
++        std::array<std::chrono::steady_clock::time_point, 48> _times {};
++    };
++}
