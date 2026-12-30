@@ -71,7 +71,7 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o F
 | `identificar.go`, `importar.go` | descobrem o videogame e guardam o jogo |
 | `emuladores.go`, `teclas.go` | instalam e configuram os emuladores |
 | `painel.go`, `web/painel.js` | desenham as teclas e os botões ao lado do jogo |
-| `saves.go` | lista de saves e carregamento |
+| `saves.go`, `aviso.go` | lista de saves, carregamento e aviso de jogo salvo |
 | `capas.go` | busca as capas |
 | `sistemas.json` | lista de videogames e emuladores |
 | `web/index.html` | tela do aplicativo |

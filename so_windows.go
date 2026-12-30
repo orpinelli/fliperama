@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -75,66 +76,95 @@ var (
 	hwndFliperama uintptr
 )
 
-// paraFrente ativa uma janela mesmo quando outro programa está em uso.
-func paraFrente(h uintptr) {
-	atual, _, _ := user32.NewProc("GetForegroundWindow").Call()
-	dela, _, _ := user32.NewProc("GetWindowThreadProcessId").Call(atual, 0)
-	alvo, _, _ := user32.NewProc("GetWindowThreadProcessId").Call(h, 0)
-	juntar := user32.NewProc("AttachThreadInput")
-	if dela != 0 && alvo != 0 && dela != alvo {
-		juntar.Call(dela, alvo, 1)
-		defer juntar.Call(dela, alvo, 0)
-	}
-	user32.NewProc("BringWindowToTop").Call(h)
-	user32.NewProc("SetForegroundWindow").Call(h)
+func chamar(nome string, args ...uintptr) uintptr {
+	r, _, _ := user32.NewProc(nome).Call(args...)
+	return r
 }
 
-const semMoverNemRedimensionar = 0x0001 | 0x0002
+const (
+	swpSoOrdem   = 0x0001 | 0x0002 | 0x4000 // não move nem redimensiona, e não espera a outra janela
+	swpMostrar   = 0x0040
+	swpNaoAtivar = 0x0010
+	swRestaurar  = 9
+	swMinimizar  = 6
+)
+
+// ativar pede o primeiro plano sem nunca esperar pela janela atual: o jogo pode estar ocupado
+// e uma chamada que espera travaria os dois programas.
+func ativar(h uintptr) bool {
+	if chamar("IsIconic", h) != 0 {
+		chamar("ShowWindowAsync", h, swRestaurar)
+	}
+	for i := 0; i < 8; i++ {
+		if chamar("GetForegroundWindow") == h {
+			return true
+		}
+		// o Windows só aceita a troca vinda de quem recebeu a última tecla
+		chamar("keybd_event", 0x12, 0, 0, 0)
+		chamar("SetForegroundWindow", h)
+		chamar("keybd_event", 0x12, 0, 2, 0)
+		time.Sleep(50 * time.Millisecond)
+	}
+	return chamar("GetForegroundWindow") == h
+}
 
 // trazerFliperama põe a janela por cima do jogo para mostrar a lista de saves.
-func trazerFliperama() {
+func trazerFliperama(a *App, pid int) {
 	h := hwndFliperama
 	if h == 0 {
+		a.log("saves: sem janela para mostrar")
 		return
 	}
-	if min, _, _ := user32.NewProc("IsIconic").Call(h); min != 0 {
-		user32.NewProc("ShowWindow").Call(h, 9)
+	atualizarTela()
+	chamar("SetWindowPos", h, ^uintptr(0), 0, 0, 0, 0, swpSoOrdem|swpMostrar)
+	ok := ativar(h)
+	if !ok { // o jogo não soltou a tela: minimiza-o
+		if j := janelaDoJogo(pid); j != 0 {
+			chamar("ShowWindowAsync", j, swMinimizar)
+			time.Sleep(200 * time.Millisecond)
+			ok = ativar(h)
+		}
+		a.log("saves: jogo minimizado, em primeiro plano: %v", ok)
+		return
 	}
-	user32.NewProc("SetWindowPos").Call(h, ^uintptr(0), 0, 0, 0, 0, semMoverNemRedimensionar|0x0040) // sempre por cima
-	paraFrente(h)
+	a.log("saves: lista em primeiro plano")
 }
 
 // trazerJogo devolve a tela ao emulador.
-func trazerJogo(pid int) {
+func trazerJogo(a *App, pid int) {
 	if hwndFliperama != 0 {
-		user32.NewProc("SetWindowPos").Call(hwndFliperama, ^uintptr(1), 0, 0, 0, 0, semMoverNemRedimensionar|0x0010)
+		chamar("SetWindowPos", hwndFliperama, ^uintptr(1), 0, 0, 0, 0, swpSoOrdem|swpNaoAtivar)
 	}
-	jogoPid, jogoHwnd = uint32(pid), 0
-	user32.NewProc("EnumWindows").Call(acharJogo, 0)
-	if jogoHwnd != 0 {
-		paraFrente(jogoHwnd)
+	if j := janelaDoJogo(pid); j != 0 {
+		a.log("de volta ao jogo: %v", ativar(j))
 	}
 }
 
 var (
+	jogoMu    sync.Mutex
 	jogoPid   uint32
 	jogoHwnd  uintptr
 	acharJogo = windows.NewCallback(func(h, _ uintptr) uintptr {
 		var pid uint32
 		user32.NewProc("GetWindowThreadProcessId").Call(h, uintptr(unsafe.Pointer(&pid)))
-		v, _, _ := user32.NewProc("IsWindowVisible").Call(h)
-		if pid != jogoPid || v == 0 {
-			return 1
-		}
-		var r struct{ e, t, d, b int32 }
-		user32.NewProc("GetWindowRect").Call(h, uintptr(unsafe.Pointer(&r)))
-		if r.d-r.e < 300 {
+		if pid != jogoPid || chamar("IsWindowVisible", h) == 0 || chamar("GetWindow", h, 4) != 0 {
 			return 1
 		}
 		jogoHwnd = h
 		return 0
 	})
 )
+
+func janelaDoJogo(pid int) uintptr {
+	jogoMu.Lock()
+	defer jogoMu.Unlock()
+	jogoPid, jogoHwnd = uint32(pid), 0
+	chamar("EnumWindows", acharJogo, 0)
+	return jogoHwnd
+}
+
+// atualizarTela faz a tela conferir a situação na hora, mesmo coberta pelo jogo.
+var atualizarTela = func() {}
 
 func janela(a *App, url string) {
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
@@ -158,6 +188,7 @@ func janela(a *App, url string) {
 	a.log("janela aberta")
 	defer w.Destroy()
 	hwndFliperama = uintptr(w.Window())
+	atualizarTela = func() { w.Dispatch(func() { w.Eval("sondar()") }) }
 	w.Navigate(url)
 	w.Run()
 }

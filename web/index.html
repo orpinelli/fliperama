@@ -264,6 +264,6 @@ async function sondar(){if(sond)return;sond=true;try{const s=await api('situacao
    else if(V.tela==='add')desenhar()}
   const be=$('[data-k="b-emus"]');if(be)be.textContent=rotuloEmus();
   if(inst&&!inst.ativa&&(ativaAntes||emuAntes!==inst.emu)){await carregar();if(!inst.erro)avisar('Emulador instalado')}else if(inst&&inst.ativa&&V.tela==='emus'){const k=document.activeElement?.dataset?.k;telaEmus($('#topo'),$('#tela'));if(k)focar(k)}}catch{}sond=false}
-setInterval(sondar,900);setInterval(()=>{if(!$('#jogando').hidden&&!listaSaves)sondar()},200);addEventListener('focus',sondar);document.addEventListener('contextmenu',e=>e.preventDefault());
+setInterval(sondar,900);setInterval(()=>{if(!$('#jogando').hidden&&!listaSaves)sondar()},200);addEventListener('focus',sondar);document.addEventListener('visibilitychange',sondar);document.addEventListener('contextmenu',e=>e.preventDefault());
 carregar().then(()=>{focar('e-fav');lerControle()});
 </script></body></html>

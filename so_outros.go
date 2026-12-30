@@ -3,8 +3,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"image"
+	"image/png"
+	"os"
 	"os/exec"
+	"time"
 )
 
 func esconderJanela(*exec.Cmd)  {}
@@ -13,5 +18,16 @@ func aviso(t string)            { fmt.Println(t) }
 func assumir(string) bool       { return true }
 func jaAberto() bool            { return false }
 func janela(a *App, url string) { fmt.Println(url); select {} }
-func trazerFliperama()          { fmt.Println("trazer fliperama") }
-func trazerJogo(pid int)        { fmt.Println("trazer jogo") }
+func trazerFliperama(*App, int) { fmt.Println("trazer fliperama") }
+func trazerJogo(*App, int)      { fmt.Println("trazer jogo") }
+
+// fora do Windows só há testes: grava o cartão quando pedem e deixa o RetroArch mostrar o texto.
+func mostrarAviso(c *image.RGBA, _ int, _ time.Duration) error {
+	if arq := os.Getenv("FLIPERAMA_AVISO"); arq != "" {
+		if f, err := os.Create(arq); err == nil {
+			png.Encode(f, c)
+			f.Close()
+		}
+	}
+	return errors.New("só no Windows")
+}

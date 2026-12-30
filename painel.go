@@ -20,6 +20,8 @@ type painel struct {
 	Cfg  string            `json:"cfg"`
 	Vp   *[4]int           `json:"vp"` // onde fica a imagem do jogo: x, y, largura, altura
 	Imgs map[string]string `json:"imgs"`
+	// medidas do cartão "Jogo salvo"
+	Aviso medidasAviso `json:"aviso"`
 }
 
 var rePainel = regexp.MustCompile(`^[a-z0-9]{1,20}\.png$`)
@@ -49,7 +51,7 @@ func (a *App) gravarPainel(r *http.Request) error {
 		return err
 	}
 	a.mu.Lock()
-	a.painelVp, a.painelPronto = p.Vp, true
+	a.painelVp, a.painelPronto, a.aviso = p.Vp, true, p.Aviso
 	a.mu.Unlock()
 	return nil
 }
@@ -69,7 +71,7 @@ func (a *App) linhasPainel() []string {
 		`input_overlay_hide_in_menu = "true"`,
 		`input_overlay_auto_rotate = "false"`,
 		`input_overlay_auto_scale = "false"`,
-		`input_overlay_show_inputs = "0"`,
+		`input_overlay_show_inputs = "1"`, // só com ele o botão clicado muda de aparência,
 	}
 	if v := a.painelVp; v != nil {
 		l = append(l, `video_scale_integer = "false"`, `aspect_ratio_index = "23"`,

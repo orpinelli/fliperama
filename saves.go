@@ -26,6 +26,7 @@ type partida struct {
 	fim      chan struct{}
 	retro    bool
 	sis      string
+	ultimo   int64  // data do save mais novo já anunciado
 	conteudo string // nome do jogo sem a extensão, usado nos arquivos de save
 }
 
@@ -113,6 +114,7 @@ func limparPasta(d string) {
 
 // vigiarPedidos percebe o clique em "Meus saves": o RetroArch grava uma captura na pasta.
 func (a *App) vigiarPedidos(p *partida) {
+	p.saveNovo(a.saves()) // os que já existiam não são novidade
 	for {
 		select {
 		case <-p.fim:
@@ -127,10 +129,39 @@ func (a *App) vigiarPedidos(p *partida) {
 			a.verSaves = true
 			a.mu.Unlock()
 			if !ja {
-				trazerFliperama()
+				a.log("saves: lista pedida")
+				go trazerFliperama(a, p.pid())
 			}
 		}
+		if s, ok := p.saveNovo(a.saves()); ok {
+			go a.avisar(p, s)
+		}
 	}
+}
+
+func (p *partida) pid() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.c.Process.Pid
+}
+
+func (p *partida) ordem(s string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, err := io.WriteString(p.entrada, s+"\n")
+	return err
+}
+
+// saveNovo diz se apareceu um save depois do último visto. Espera a imagem dele ficar pronta.
+func (p *partida) saveNovo(l []Save) (Save, bool) {
+	if len(l) == 0 || l[0].Quando <= p.ultimo {
+		return Save{}, false
+	}
+	if !l[0].Imagem && time.Since(time.UnixMilli(l[0].Quando)) < 1500*time.Millisecond {
+		return Save{}, false
+	}
+	p.ultimo = l[0].Quando
+	return l[0], true
 }
 
 type Save struct {
@@ -179,15 +210,19 @@ func (a *App) arquivoSave(n string) string {
 	if err != nil || v < 0 || v > 999 || p == nil {
 		return ""
 	}
-	ext := ".state"
-	if v > 0 {
-		ext += strconv.Itoa(v)
-	}
-	arq := filepath.Join(a.base, "saves", p.sis, "estados", p.conteudo+ext)
+	arq := a.caminhoSave(p, v)
 	if _, err := os.Stat(arq); err != nil {
 		return ""
 	}
 	return arq
+}
+
+func (a *App) caminhoSave(p *partida, n int) string {
+	ext := ".state"
+	if n > 0 {
+		ext += strconv.Itoa(n)
+	}
+	return filepath.Join(a.base, "saves", p.sis, "estados", p.conteudo+ext)
 }
 
 func (a *App) continuar() {
@@ -196,10 +231,7 @@ func (a *App) continuar() {
 	p := a.partida
 	a.mu.Unlock()
 	if p != nil {
-		p.mu.Lock()
-		pid := p.c.Process.Pid
-		p.mu.Unlock()
-		trazerJogo(pid)
+		trazerJogo(a, p.pid())
 	}
 }
 
@@ -213,13 +245,14 @@ func (a *App) carregarSave(n string) error {
 	default:
 	}
 	a.continuar()
-	p.mu.Lock()
-	_, err := io.WriteString(p.entrada, "LOAD_STATE_SLOT "+n+"\n")
-	p.mu.Unlock()
+	err := p.ordem("LOAD_STATE_SLOT " + n)
 	if err == nil {
 		select {
 		case <-p.resposta:
 			a.log("carregou o save %s", n)
+			if i, e := os.Stat(a.arquivoSave(n)); e == nil {
+				p.ordem("SHOW_MSG De volta ao save de " + i.ModTime().Format("02/01/2006 às 15:04"))
+			}
 			return nil
 		case <-p.fim:
 			return nil

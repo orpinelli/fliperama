@@ -40,12 +40,13 @@ type App struct {
 	errosInst     map[string]string // protegido por inst
 	capasMu       sync.Mutex
 	capasTentadas map[string]bool
-	capasVer      int        // protegido por mu
-	painelVp      *[4]int    // idem
-	painelPronto  bool       // idem
-	verSaves      bool       // idem: o jogador pediu a lista de saves
-	partida       *partida   // idem
-	impMu         sync.Mutex // uma importação por vez
+	capasVer      int          // protegido por mu
+	painelVp      *[4]int      // idem
+	painelPronto  bool         // idem
+	aviso         medidasAviso // idem
+	verSaves      bool         // idem: o jogador pediu a lista de saves
+	partida       *partida     // idem
+	impMu         sync.Mutex   // uma importação por vez
 	impSeq        int
 	pendentes     map[string]*sessao
 	imp           struct {

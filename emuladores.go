@@ -450,7 +450,7 @@ func (a *App) configRetroarch(s Sistema) (string, error) {
 	// cada "Salvar" cria um save novo; a lista abre quando o RetroArch grava uma captura em "pedido"
 	linhas = append(linhas, `savestate_auto_index = "true"`, `savestate_max_keep = "0"`, `stdin_cmd_enable = "true"`, `pause_nonactive = "true"`,
 		`screenshot_directory = "`+p("emuladores", "painel", "pedido")+`"`, `screenshots_in_content_dir = "false"`, `sort_screenshots_by_content_enable = "false"`,
-		`video_gpu_screenshot = "false"`, `notification_show_screenshot = "false"`, `notification_show_screenshot_flash = "0"`)
+		`video_gpu_screenshot = "false"`, `notification_show_save_state = "false"`, `notification_show_screenshot = "false"`, `notification_show_screenshot_flash = "0"`)
 	linhas = append(linhas, a.linhasPainel()...)
 	linhas = append(linhas, teclasRetroarch(s.ID)...)
 	arq := filepath.Join(a.base, "emuladores", "fliperama-retroarch.cfg")

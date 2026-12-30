@@ -13,13 +13,19 @@ function desenharPainel(s,W,H,comControle,ps5){
   [x,y,w,h]=[x,y,w,h].map(R);const cv=document.createElement('canvas');cv.width=w;cv.height=h;const g=cv.getContext('2d'),zonas=[];
   if(!transparente){g.fillStyle=COR.fundo;g.fillRect(0,0,w,h)}
   const o={g,w,h,
-   caixa(x,y,w,h,cor,borda,r=12){g.beginPath();g.roundRect(x+.5,y+.5,w-1,h-1,r*u);if(cor){g.fillStyle=cor;g.fill()}if(borda){g.strokeStyle=borda;g.lineWidth=Math.max(1,1.6*u);g.stroke()}},
-   texto(t,x,y,tam,cor,al='left',peso){g.font=F(tam,peso);let k=tam;while(o.max&&g.measureText(t).width>o.max&&k>9)g.font=F(--k,peso);g.fillStyle=cor||COR.texto;g.textAlign=al;g.textBaseline='middle';g.fillText(t,x,y+tam*u*.04)},
-   larg(t,tam,peso){g.font=F(tam,peso);return g.measureText(t).width},
+   caixa(x,y,w,h,cor,borda,r=12){const g=o.g;g.beginPath();g.roundRect(x+.5,y+.5,w-1,h-1,r*u);if(cor){g.fillStyle=cor;g.fill()}if(borda){g.strokeStyle=borda;g.lineWidth=Math.max(1,1.6*u);g.stroke()}},
+   texto(t,x,y,tam,cor,al='left',peso){const g=o.g;g.font=F(tam,peso);let k=tam;while(o.max&&g.measureText(t).width>o.max&&k>9)g.font=F(--k,peso);g.fillStyle=cor||COR.texto;g.textAlign=al;g.textBaseline='middle';g.fillText(t,x,y+tam*u*.04)},
+   larg(t,tam,peso){const g=o.g;g.font=F(tam,peso);return g.measureText(t).width},
    tecla(t,x,y,tam=24,min=40){const l=Math.max(min*u,o.larg(t,tam)+18*u),a=40*u*(tam/24);o.caixa(x-l/2,y-a/2,l,a,COR.cartao,COR.texto,7);o.texto(t,x,y,tam,COR.texto,'center');return l},
-   botao(b,x,y,w,h,t,sub,prox,forte){o.caixa(x,y,w,h,forte?COR.foco:COR.cartao,forte?null:COR.linha);const cor=forte?'#231a08':COR.texto;o.max=w-12*u;
-    if(sub){o.texto(t,x+w/2,y+h*.37,24,cor,'center');o.texto(sub,x+w/2,y+h*.73,18,forte?'#5a4515':COR.suave,'center',500)}else o.texto(t,x+w/2,y+h/2,24,cor,'center');o.max=0;
-    zonas.push({b,x:x+w/2,y:y+h/2,w:w/2,h:h/2,prox})}};
+   // o botão comum é uma imagem à parte, por cima do desenho do botão apertado; ao clicar, o
+   // RetroArch esconde a imagem de cima e o apertado aparece
+   botao(b,x,y,w,h,t,sub,prox,forte){[x,y,w,h]=[x,y,w,h].map(R);
+    const pinta=(o,x,y,ap)=>{const e=ap?3*u:0,cor=ap||forte?'#231a08':COR.texto,sc=ap||forte?'#5a4515':COR.suave;o.caixa(x+e,y+e,w-2*e,h-2*e,ap?(forte?'#fff1cc':COR.foco):forte?COR.foco:COR.cartao,ap||forte?null:COR.linha);o.max=w-12*u;const d=ap?1.5*u:0;
+     if(sub){o.texto(t,x+w/2,y+h*.37+d,24,cor,'center');o.texto(sub,x+w/2,y+h*.73+d,18,sc,'center',500)}else o.texto(t,x+w/2,y+h/2+d,24,cor,'center');o.max=0};
+    const z={b,x:x+w/2,y:y+h/2,w:w/2,h:h/2,prox};
+    if(transparente)pinta(o,x,y,false);
+    else{pinta(o,x,y,true);const cv=document.createElement('canvas'),fora=o.g;cv.width=w;cv.height=h;o.g=cv.getContext('2d');o.g.fillStyle=COR.fundo;o.g.fillRect(0,0,w,h);pinta(o,0,0,false);o.g=fora;z.img=nome+'b'+zonas.length+'.png';imgs[z.img]=cv.toDataURL('image/png')}
+    zonas.push(z)}};
   pintar(o);imgs[nome+'.png']=cv.toDataURL('image/png');return{img:nome+'.png',x,y,w,h,zonas}}
  const acha=b=>c.teclas.find(t=>t.b===b);
  const cruz=(o,cx,cy,d,m)=>DIRECAO[m?'setas':c.dir].forEach((t,i)=>o.tecla(t,cx+[0,0,-d,d][i],cy+[-d,d,0,0][i],24,40));
@@ -58,12 +64,17 @@ function desenharPainel(s,W,H,comControle,ps5){
     b(638,'overlay_next',m?'Ver teclado':'Ver controle','',m?'t':'c');b(724,'overlay_next','Ocultar','','o');b(984,'exit_emulator','Sair',atalho(m,'Esc'))})]}
  const larga=Math.min(180*u,modo==='lados'?lado:180*u);
  paginas.o=[folha('aba',modo==='ds'?W/2-90*u:0,0,larga,44*u,o=>{o.g.globalAlpha=.75;o.botao('overlay_next',4*u,2*u,o.w-8*u,o.h-6*u,'Mostrar ajuda','',comControle?'c':'t')},true)];
+ // cartão de "Jogo salvo": o servidor completa com a imagem, a data e a hora de cada save
+ const fw=prop===2||!prop?380:286,CEL='0123456789/: ',aviso={px:R(18*u),py:R(18*u),pw:R(fw*u),ph:R(214*u),tx:R((fw+44)*u),ty:R(96*u),cw:R(21*u),ch:R(44*u),letras:CEL};
+ folha('avisofundo',0,0,(fw+44+390)*u,250*u,o=>{o.g.fillStyle=COR.cartao;o.g.fillRect(0,0,o.w,o.h);o.g.strokeStyle=COR.foco;o.g.lineWidth=Math.max(2,3*u);o.g.strokeRect(o.g.lineWidth/2,o.g.lineWidth/2,o.w-o.g.lineWidth,o.h-o.g.lineWidth);
+  o.max=370*u;o.texto('Jogo salvo',aviso.tx,58*u,42,COR.foco,'left',700);o.texto('Para voltar a este ponto,',aviso.tx,174*u,22,COR.suave,'left',500);o.texto('abra Meus saves'+(comControle?'':' (F4)'),aviso.tx,204*u,22,COR.suave,'left',500);o.max=0});
+ folha('avisoletras',0,0,aviso.cw*CEL.length,aviso.ch,o=>{o.g.fillStyle=COR.cartao;o.g.fillRect(0,0,o.w,o.h);[...CEL].forEach((l,i)=>o.texto(l,(i+.5)*aviso.cw,aviso.ch/2,33,COR.texto,'center',600))});
  // a primeira página é a que aparece ao abrir; em telas largas o painel começa recolhido
  const ini=modo==='sobre'?'o':comControle?'c':'t',nomes=[ini,...['t','c','o'].filter(k=>k!==ini)];
  const L=['overlays = '+nomes.length],N=v=>v.toFixed(6);
  nomes.forEach((nome,i)=>{const p='overlay'+i;let k=0;L.push(`${p}_name = "${nome}"`,`${p}_full_screen = true`,`${p}_normalized = true`,`${p}_range_mod = 1.0`,`${p}_alpha_mod = 1.0`);
   const add=(b,x,y,w,h)=>L.push(`${p}_desc${k} = "${b},${N(x/W)},${N(y/H)},rect,${N(w/W)},${N(h/H)}"`);
   for(const f of paginas[nome]){add('nul',f.x+f.w/2,f.y+f.h/2,f.w/2,f.h/2);L.push(`${p}_desc${k++}_overlay = "${f.img}"`)}
-  for(const f of paginas[nome])for(const z of f.zonas){add(z.b,f.x+z.x,f.y+z.y,z.w,z.h);if(z.prox)L.push(`${p}_desc${k}_next_target = "${z.prox}"`);k++}
+  for(const f of paginas[nome])for(const z of f.zonas){add(z.b,f.x+z.x,f.y+z.y,z.w,z.h);if(z.prox)L.push(`${p}_desc${k}_next_target = "${z.prox}"`);if(z.img)L.push(`${p}_desc${k}_overlay = "${z.img}"`,`${p}_desc${k}_alpha_mod = 0.0`);k++}
   L.push(`${p}_descs = ${k}`)});
- return{cfg:L.join('\n')+'\n',vp,imgs,modo}}
+ return{cfg:L.join('\n')+'\n',vp,imgs,modo,aviso}}
