@@ -274,6 +274,13 @@ func atalhosControle(pad string) []string {
 	return []string{`input_enable_hotkey_btn = "8"`, `input_exit_emulator_btn = "9"`, `input_save_state_btn = "5"`, `input_screenshot_btn = "4"`}
 }
 
+// gatilhosDS faz o R2 do controle de PS5 valer como o R do DS, junto com o R1, e passa o toque
+// na tela pelo analógico (antes no R2) para o L2. Os eixos são os do perfil do RetroArch: L2 é
+// o 3 e R2 é o 4; o eixo 15 não existe e desliga a função antiga do L2.
+func gatilhosDS() []string {
+	return []string{`input_player1_r_axis = "+4"`, `input_player1_r2_axis = "+3"`, `input_player1_l2_axis = "+15"`}
+}
+
 // configPCSX2 deixa o PS2 pronto na primeira instalação, com teclado e controle no jogador 1.
 // Em uma configuração que já exista, só atualiza as teclas antigas do próprio Fliperama.
 func (a *App) configPCSX2(dir string) error {

@@ -461,6 +461,9 @@ func (a *App) configRetroarch(s Sistema) (string, error) {
 	linhas = append(linhas, a.linhasPainel()...)
 	linhas = append(linhas, teclasRetroarch(a.controleDe(s.ID), a.atalhos())...)
 	linhas = append(linhas, atalhosControle(a.pad)...)
+	if s.ID == "nds" && a.pad != "xbox" {
+		linhas = append(linhas, gatilhosDS()...)
+	}
 	arq := filepath.Join(a.base, "emuladores", "fliperama-retroarch.cfg")
 	return arq, os.WriteFile(arq, []byte(strings.Join(linhas, "\n")+"\n"), 0o644)
 }
