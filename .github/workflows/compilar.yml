@@ -1,0 +1,37 @@
+name: Compilar
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # publica o programa quando há uma nova versão
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Testar
+        run: |
+          GOOS=windows go vet .
+          go test .
+        env:
+          FLIPERAMA_SEM_REDE: "1"
+      - name: Compilar para Windows
+        run: go build -trimpath -ldflags "-H windowsgui -s -w -X main.versao=$GITHUB_REF_NAME-${GITHUB_SHA::7}" -o Fliperama.exe .
+        env:
+          GOOS: windows
+          GOARCH: amd64
+      - name: Publicar versão
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: gh release create "$GITHUB_REF_NAME" Fliperama.exe --title "Fliperama $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

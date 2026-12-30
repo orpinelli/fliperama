@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Fliperama</title><link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--fundo:#17131f;--painel:#221c2d;--linha:#3a3049;--texto:#f4eee4;--suave:#b3a7bf;--coracao:#ff5f7e;--foco:#ffc857;--cor:#ffc857}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--fundo);color:var(--texto);font:16px/1.45 "Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;user-select:none}
+h1,h2,.nome-marca{font-family:Bahnschrift,"Segoe UI Variable Display","Segoe UI",Inter,sans-serif;font-stretch:semi-condensed;font-weight:700;letter-spacing:-.01em}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;text-align:inherit}
+svg{display:block}
+header{display:flex;align-items:center;gap:16px;padding:22px 40px 12px;min-height:78px}
+header h1{font-size:30px;line-height:1.1;flex:1;display:flex;align-items:center;gap:14px}
+header h1 img{height:38px;max-width:180px;object-fit:contain}
+.acao{padding:9px 16px;border-radius:9px;background:var(--painel);border:1px solid var(--linha);color:var(--texto);white-space:nowrap}
+.acao:hover{border-color:var(--suave)}
+.acao.forte{background:var(--foco);border-color:var(--foco);color:#241a05;font-weight:600}
+main{flex:1;overflow:auto;padding:12px 40px 36px;scroll-padding:90px}
+:focus{outline:none}
+.foco:focus,.acao:focus,input:focus{outline:3px solid var(--foco);outline-offset:3px}
+/* início */
+.estantes{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:22px;margin-top:10px}
+.estante{height:min(46vh,380px);border-radius:16px;background:var(--painel);border:1px solid var(--linha);position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;transition:transform .15s}
+.estante::before{content:"";position:absolute;inset:auto 0 0 0;height:10px;background:var(--cor)}
+.estante:focus{transform:translateY(-6px)}
+.estante .nome-marca{font-size:clamp(26px,2.7vw,44px);line-height:1}
+.estante img{max-width:70%;max-height:44%;object-fit:contain}
+.estante small{color:var(--suave);font-size:16px}
+.estante svg{width:92px;height:92px;fill:var(--coracao)}
+.recentes{margin-top:34px}.recentes h2{font-size:21px;margin-bottom:12px}
+/* jogos */
+.filtros{display:flex;gap:9px;flex-wrap:wrap;margin-bottom:20px;align-items:center}
+.filtros .acao[aria-pressed=true]{background:var(--texto);color:var(--fundo);border-color:var(--texto);font-weight:600}
+.filtros input{margin-left:auto;background:var(--painel);border:1px solid var(--linha);border-radius:9px;padding:9px 14px;color:var(--texto);font:inherit;width:230px;user-select:text}
+.filtros input::placeholder{color:var(--suave)}
+.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(172px,1fr));gap:24px 20px}
+.recentes .grade{grid-template-columns:repeat(auto-fill,172px)}
+.jogo{position:relative}
+.jogo>.foco{display:block;width:100%;border-radius:12px}
+.capa{aspect-ratio:1;border-radius:12px;background:var(--painel);border:1px solid var(--linha);overflow:hidden;display:flex;align-items:center;justify-content:center;transition:transform .12s}
+.capa img{width:100%;height:100%;object-fit:contain}
+.capa .sem{font-family:Bahnschrift,"Segoe UI",Inter,sans-serif;font-weight:700;font-size:20px;line-height:1.15;padding:16px;text-align:center;overflow-wrap:anywhere;border-top:8px solid var(--cor);width:100%;height:100%;display:flex;align-items:center;justify-content:center}
+.jogo>.foco:focus .capa{transform:scale(1.03)}
+.titulo{margin-top:9px;font-weight:600;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.info{color:var(--suave);font-size:14px}
+.cor{position:absolute;top:8px;right:8px;width:40px;height:40px;border-radius:50%;background:#17131fd9;display:grid;place-items:center}
+.cor svg{width:21px;height:21px;fill:none;stroke:var(--texto);stroke-width:2}
+.cor[aria-pressed=true] svg{fill:var(--coracao);stroke:var(--coracao)}
+.vazio{max-width:560px;margin:7vh auto;text-align:center}.vazio h2{font-size:26px;margin-bottom:8px}.vazio p{color:var(--suave);margin-bottom:20px}
+.vazio .acao{margin:4px}
+/* emuladores */
+.emus{display:grid;gap:14px;max-width:880px}
+.emu{background:var(--painel);border:1px solid var(--linha);border-radius:14px;padding:20px 22px;display:grid;grid-template-columns:1fr auto;gap:6px 20px;align-items:center}
+.emu h2{font-size:22px}.emu p{color:var(--suave);grid-column:1}.emu .botoes{grid-row:1/4;grid-column:2;display:flex;flex-direction:column;gap:8px}
+.emu .acao{text-align:center}.emu .ok{color:#7ddc9a;font-weight:600;font-size:15px}
+.barra{grid-column:1/-1;height:8px;border-radius:4px;background:var(--linha);overflow:hidden;margin-top:8px}.barra i{display:block;height:100%;background:var(--foco);width:0}
+.erro{color:#ff9d8f!important}
+body.controle,body.controle *{cursor:none!important}
+/* adicionar */
+.solta{max-width:880px;border:2px dashed var(--linha);border-radius:16px;background:var(--painel);padding:34px 28px;text-align:center}
+.solta.ativa{border-color:var(--foco)}.solta h2{font-size:26px;margin-bottom:6px}.solta p{color:var(--suave);max-width:58ch;margin:0 auto 18px}.solta .acao{margin:4px}
+.solta .barra{max-width:520px;margin:4px auto 0}
+.itens{max-width:880px;margin-top:22px;display:grid;gap:10px}.itens .cab{display:flex;align-items:center;gap:12px}.itens .cab h2{font-size:21px;flex:1}
+.item{background:var(--painel);border:1px solid var(--linha);border-radius:12px;padding:14px 18px;display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap}
+.item>div:first-child{flex:1;min-width:220px}.item b{overflow-wrap:anywhere}.item small{display:block;color:var(--suave);font-size:15px}
+.item .ops{display:flex;flex-wrap:wrap;gap:8px;width:100%}
+#cobre{position:fixed;inset:14px;border:4px dashed var(--foco);border-radius:20px;background:#17131fe6;display:grid;place-items:center;font-size:30px;font-weight:700;pointer-events:none}
+/* controles */
+.ctl{max-width:980px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:22px 40px}.ctl h2{font-size:21px;margin-bottom:8px}
+.ctl dl{display:grid;grid-template-columns:1fr auto;gap:0 14px}.ctl dt,.ctl dd{padding:8px 0;border-bottom:1px solid var(--linha);min-height:44px;display:flex;align-items:center;gap:6px}.ctl dt{color:var(--suave)}.ctl dd{justify-content:flex-end}
+.modo{color:var(--suave);margin-bottom:20px;max-width:70ch}
+.pastas{margin-top:26px;max-width:880px}.pastas h2{font-size:21px;margin-bottom:10px}.pastas .linha{display:flex;gap:9px;flex-wrap:wrap}
+footer{display:flex;gap:24px;padding:12px 40px;border-top:1px solid var(--linha);color:var(--suave);font-size:15px;align-items:center;min-height:50px}
+footer span{display:flex;align-items:center;gap:8px}
+.bt{width:26px;height:26px;border-radius:50%;border:2px solid currentColor;display:grid;place-items:center;color:var(--texto)}
+.bt svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2.4}
+.tecla{border:1.5px solid currentColor;border-radius:5px;padding:0 7px;font-size:13px;color:var(--texto)}
+#aviso{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);background:var(--texto);color:var(--fundo);padding:12px 20px;border-radius:10px;font-weight:600;max-width:80vw}
+#jogando{position:fixed;inset:0;background:var(--fundo);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:30px}
+#jogando h2{font-size:34px}#jogando p{color:var(--suave)}
+[hidden]{display:none!important}
+@media(max-width:720px){header,main,footer{padding-left:18px;padding-right:18px}.estante{height:200px}.filtros input{margin-left:0;width:100%}.emu{grid-template-columns:1fr}.emu .botoes{grid-row:auto;grid-column:1}footer{gap:14px;flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<header id="topo"></header><main id="tela"></main><footer id="legenda"></footer>
+<div id="aviso" role="status" hidden></div>
+<div id="jogando" hidden><h2></h2><p id="sair"></p></div><div id="cobre" hidden>Solte aqui para adicionar</div><input type="file" id="arqs" multiple hidden><input type="file" id="pasta" webkitdirectory hidden>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COR='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-10-9.3C.2 8 2.200 3.500 6.300 3.500c2.400 0 4.300 1.300 5.700 3.300 1.400-2 3.300-3.300 5.700-3.300 4.100 0 6.100 4.500 4.300 8.200C19.500 16.400 12 21 12 21z"/></svg>';
+let E=null,V={tela:'inicio'},filtro='',busca='',pilha=[],controle=false,inst=null,avisoT,imp={versao:-1,ocupado:false,itens:[]},envio=null,ps5=true,capasVer=0;
+const api=async(r,id)=>{const o=await fetch('api/'+r,id===undefined?{}:{method:'POST',body:JSON.stringify({id})});const j=await o.json();if(!o.ok)throw Error(j.erro||'Algo deu errado.');return j};
+const avisar=t=>{const a=$('#aviso');a.textContent=t;a.hidden=false;clearTimeout(avisoT);avisoT=setTimeout(()=>a.hidden=true,4500)};
+const sis=id=>E.sistemas.find(s=>s.id===id),emp=id=>E.empresas.find(e=>e.id===id);
+const plural=n=>n===1?'1 jogo':n+' jogos';
+async function carregar(){E=await api('estado');desenhar()}
+function ir(v){pilha.push({v:V,f:document.activeElement?.dataset?.k,filtro});V=v;filtro='';busca='';desenhar();focar()}
+function voltar(){if(!pilha.length)return;const p=pilha.pop();V=p.v;filtro=p.filtro;busca='';desenhar();focar(p.f)}
+function focar(k){const e=(k&&document.querySelector(`[data-k="${CSS.escape(k)}"]`))||$('#tela [data-jogar]')||$('#tela [data-k]');if(e)e.focus({preventScroll:false})}
+function cartao(j){const s=sis(j.sistema),c=emp(s.empresa).cor;
+ return `<div class="jogo" style="--cor:${esc(c)}"><button class="foco" data-k="${esc(j.id)}" data-jogar="${esc(j.id)}"><div class="capa">${j.capa?`<img src="${esc(j.capa)}" alt="" loading="lazy">`:`<div class="sem">${esc(j.nome)}</div>`}</div><div class="titulo">${esc(j.nome)}</div><div class="info">${esc(s.curto)}${j.minutos?` · ${j.minutos<60?j.minutos+' min':Math.floor(j.minutos/60)+' h'}`:''}</div></button><button class="cor" tabindex="-1" data-fav="${esc(j.id)}" aria-pressed="${j.favorito}" aria-label="Favoritar ${esc(j.nome)}">${COR}</button></div>`}
+function desenhar(){
+ const t=$('#tela'),h=$('#topo'),guarda=document.activeElement?.dataset?.k;
+ const fav=E.jogos.filter(j=>j.favorito);
+ if(V.tela==='inicio'){
+  h.innerHTML='<h1>Fliperama</h1><button class="acao forte" data-ir="add" data-k="b-add">Adicionar jogo</button><button class="acao" data-ir="ctl" data-k="b-ctl">Controles</button><button class="acao" data-ir="emus" data-k="b-emus">'+rotuloEmus()+'</button>';
+  const rec=E.jogos.filter(j=>j.ultima).sort((a,b)=>b.ultima-a.ultima).slice(0,5);
+  t.innerHTML=`<div class="estantes"><button class="estante foco" data-k="e-fav" data-ir="fav" style="--cor:var(--coracao)">${COR}<span class="nome-marca">Favoritos</span><small>${plural(fav.length)}</small></button>`+
+   E.empresas.map(e=>{const n=E.jogos.filter(j=>sis(j.sistema).empresa===e.id).length;return `<button class="estante foco" data-k="e-${esc(e.id)}" data-emp="${esc(e.id)}" style="--cor:${esc(e.cor)}">${e.logo?`<img src="${esc(e.logo)}" alt="${esc(e.nome)}">`:`<span class="nome-marca">${esc(e.nome)}</span>`}<small>${plural(n)}</small></button>`}).join('')+'</div>'+
+   (rec.length?`<section class="recentes"><h2>Continuar jogando</h2><div class="grade">${rec.map(cartao).join('')}</div></section>`:'');
+ }else if(V.tela==='emus'){telaEmus(h,t)}else if(V.tela==='add'){telaAdd(h,t)}else if(V.tela==='ctl'){telaCtl(h,t)}
+ else{
+  const e=V.tela==='emp'?emp(V.id):null;let base=e?E.jogos.filter(j=>sis(j.sistema).empresa===e.id):fav;
+  h.innerHTML=`<h1>${e?(e.logo?`<img src="${esc(e.logo)}" alt="${esc(e.nome)}">`:esc(e.nome)):'Favoritos'}</h1>${e?'<button class="acao forte" data-ir="add" data-k="b-add">Adicionar jogo</button>':''}<button class="acao" data-voltar data-k="b-volta">Voltar</button>`;
+  const ss=E.sistemas.filter(s=>e?s.empresa===e.id:base.some(j=>j.sistema===s.id));
+  const filtros=`<div class="filtros"><button class="acao" data-k="f-" data-filtro="" aria-pressed="${!filtro}">Todos</button>${ss.map(s=>`<button class="acao" data-k="f-${esc(s.id)}" data-filtro="${esc(s.id)}" aria-pressed="${filtro===s.id}">${esc(s.nome)}</button>`).join('')}<input id="busca" type="search" placeholder="Procurar jogo" aria-label="Procurar jogo" value="${esc(busca)}"></div>`;
+  t.innerHTML=(base.length||e?filtros:'')+'<div id="lista"></div>';listar();
+ }
+ legenda();if(guarda)focar(guarda);
+}
+function listar(){
+ const e=V.tela==='emp'?emp(V.id):null,l=$('#lista');if(!l)return;
+ const b=busca.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+ const js=E.jogos.filter(j=>(e?sis(j.sistema).empresa===e.id:j.favorito)&&(!filtro||j.sistema===filtro)&&(!b||j.nome.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').includes(b)));
+ if(js.length){l.innerHTML=`<div class="grade">${js.map(cartao).join('')}</div>`;return}
+ if(b)l.innerHTML='<div class="vazio"><h2>Nenhum jogo com esse nome</h2><p>Confira a escrita ou limpe a busca.</p></div>';
+ else if(!e)l.innerHTML=`<div class="vazio"><h2>Você ainda não tem favoritos</h2><p>${controle?'Pare em cima de um jogo e aperte △.':'Pare em cima de um jogo e aperte F, ou clique no coração.'}</p></div>`;
+ else l.innerHTML=`<div class="vazio"><h2>Nenhum jogo aqui ainda</h2><p>Adicione o arquivo do jogo. O Fliperama descobre sozinho de qual videogame ele é.</p><button class="acao forte" data-k="v-add" data-ir="add">Adicionar jogo</button></div>`
+}
+function telaEmus(h,t){
+ h.innerHTML='<h1>Emuladores e pastas</h1><button class="acao" data-voltar data-k="b-volta">Voltar</button>';
+ t.innerHTML='<div class="emus">'+E.emuladores.map(m=>{const a=inst&&inst.emu===m.id;const p=a&&inst.ativa&&inst.total>0?Math.round(inst.feito/inst.total*100):0;
+  return `<section class="emu"><h2>${esc(m.nome)}</h2><p>Para ${esc(m.para)}</p><p>${esc(m.precisa)}</p><div class="botoes">${m.pronto?'<span class="ok">Instalado</span>':`<button class="acao forte" data-k="i-${m.id}" data-instalar="${m.id}" ${inst&&inst.ativa?'disabled':''}>${a&&inst.ativa?'Instalando':m.parcial?'Completar':'Instalar'}</button>`}${m.pronto?`<button class="acao" data-k="c-${m.id}" data-config="${m.id}">Configurar</button>`:''}<button class="acao" data-k="p-${m.id}" data-pagina="${m.id}">Site oficial</button></div>${a&&inst.ativa?`<p>${esc(inst.etapa)}${inst.total>0?` · ${p}% de ${Math.round(inst.total/1048576)} MB`:''}</p><div class="barra"><i style="width:${p}%"></i></div>`:''}${m.erro&&!(a&&inst.ativa)?`<p class="erro">${esc(m.erro)}. Tente de novo ou use o site oficial.</p>`:''}</section>`}).join('')+
+ `</div><section class="pastas"><h2>Pastas</h2><div class="linha">${[['novos jogos','Novos jogos'],['jogos','Jogos'],['imagens/entrada','Imagens novas'],['imagens/logos','Logos'],['imagens/capas','Capas'],['saves','Saves'],['bios','BIOS']].map(([p,n])=>`<button class="acao" data-k="d-${p}" data-pasta="${p}">${n}</button>`).join('')}<button class="acao" data-k="d-at" data-atualizar>Atualizar lista</button><button class="acao" data-k="d-cap" data-capas>Buscar capas</button></div></section>`;
+}
+function rotuloEmus(){if(!inst||!inst.ativa)return'Emuladores e pastas';const p=inst.total>0?' '+Math.round(inst.feito/inst.total*100)+'%':'';return'Instalando emuladores'+p}
+function telaAdd(h,t){
+ h.innerHTML='<h1>Adicionar jogo</h1><button class="acao" data-voltar data-k="b-volta">Voltar</button>';
+ const nomeSis=id=>sis(id)?.nome||id,ocupado=envio||imp.ocupado,p=envio&&envio.total?Math.round(envio.feito/envio.total*100):0;
+ const linha=r=>{const j=r.jogo&&E.jogos.some(j=>j.id===r.jogo);
+  const txt=r.estado==='ok'?'Adicionado em '+esc(nomeSis(r.sistema)):r.estado==='repetido'?esc(nomeSis(r.sistema))+'. '+esc(r.msg):r.estado==='escolher'?'Não consegui descobrir o videogame. Qual é?':esc(r.msg);
+  return `<div class="item"><div><b>${esc(r.nome)}</b><small class="${r.estado==='erro'?'erro':''}">${txt}</small></div>${j?`<button class="acao" data-k="j-${esc(r.jogo)}" data-jogar="${esc(r.jogo)}">Jogar</button>`:''}${r.estado==='escolher'?`<div class="ops">${r.opcoes.map(o=>`<button class="acao" data-k="o-${r.id}-${o}" data-escolher="${r.id}:${o}">${esc(nomeSis(o))}</button>`).join('')}<button class="acao" data-k="o-${r.id}-" data-escolher="${r.id}:">Não adicionar</button></div>`:''}</div>`};
+ t.innerHTML=`<section class="solta">${ocupado?`<h2>${envio?`Copiando ${p}%`:'Identificando o jogo'}</h2><p>${envio?esc(envio.nome):'Jogos grandes podem levar alguns minutos.'}</p>${envio?`<div class="barra"><i style="width:${p}%"></i></div><button class="acao" data-k="a-canc" data-cancelar style="margin-top:16px">Cancelar</button>`:''}`
+  :`<h2>Arraste o jogo para cá</h2><p>Pode ser ZIP, 7z, RAR, uma pasta ou o arquivo do jogo. O Fliperama descobre o videogame e guarda no lugar certo. O seu arquivo original não é alterado.</p><button class="acao forte" data-k="a-arq" data-abre="arqs">Escolher arquivos</button><button class="acao" data-k="a-pasta" data-abre="pasta">Escolher pasta</button><button class="acao" data-k="a-novos" data-pasta="novos jogos">Abrir pasta "novos jogos"</button>`}</section>`+
+  (imp.itens.length?`<section class="itens"><div class="cab"><h2>Resultado</h2><button class="acao" data-k="a-limpa" data-limpar>Limpar</button></div>${imp.itens.map(linha).join('')}</section>`:'');
+}
+const te=k=>k.split(' ').map(x=>`<i class="tecla" style="font-style:normal">${x}</i>`).join(''),bo=k=>k.split(' ').map(x=>S[x]?`<i class="bt">${S[x]}</i>`:`<i class="tecla" style="font-style:normal">${x}</i>`).join('');
+const nomeSel=()=>ps5?'Create':'Select',nomeSta=()=>ps5?'Options':'Start';
+function telaCtl(h,t){
+ h.innerHTML='<h1>Controles</h1><button class="acao" data-voltar data-k="b-volta">Voltar</button>';
+ const bl=(n,l)=>`<section><h2>${n}</h2><dl>${l.map(([a,k,c])=>`<dt>${a}</dt><dd>${controle?bo(c):te(k)}</dd>`).join('')}</dl></section>`,cr=nomeSel(),op=nomeSta();
+ t.innerHTML=`<p class="modo">${controle?`Mostrando os botões do controle${ps5?' de PS5':''}. Mexa no mouse ou no teclado para ver as teclas.`:'Mostrando as teclas do teclado. Aperte um botão do controle para ver os botões dele.'} Dentro do jogo, os dois funcionam ao mesmo tempo.</p><div class="ctl">`+
+ bl('PlayStation, PS2 e PSP',[['Direcional','← ↑ ↓ →','← ↑ ↓ →'],['✕','Z','x'],['◯','X','o'],['□','A','q'],['△','S','t'],['L1 e R1','Q W','L1 R1'],['L2 e R2','E R','L2 R2'],['Start','Enter',op],['Select','Backspace',cr],['Analógico esquerdo','I J K L','Esquerdo'],['Analógico direito','T F G H','Direito']])+
+ bl('Nintendo',[['Direcional','← ↑ ↓ →','← ↑ ↓ →'],['A','X','o'],['B','Z','x'],['X','S','t'],['Y','A','q'],['L e R','Q W','L1 R1'],['Start','Enter',op],['Select','Backspace',cr],['DS: tela de toque','Mouse','Mouse']])+
+ bl('Nintendo 64',[['Analógico','← ↑ ↓ →','Esquerdo'],['A','Z','x'],['B','A','q'],['Z','E','L2'],['L e R','Q W','L1 R1'],['Botões C','I J K L','Direito'],['Direcional','T F G H','← ↑ ↓ →'],['Start','Enter',op]])+
+ bl('GameCube',[['Analógico','← ↑ ↓ →','Esquerdo'],['A','X','o'],['B','Z','x'],['X','S','t'],['Y','A','q'],['Z','W','R1'],['L e R','E R','L2 R2'],['Botão C','I J K L','Direito'],['Direcional','T F G H','← ↑ ↓ →'],['Start','Enter',op]])+
+ bl('Wii',[['Nunchuk','← ↑ ↓ →','Esquerdo'],['A','X','o'],['B','Z','x'],['C','S','t'],['Z','A','q'],['Chacoalhar','R','R2'],['− e +','Q W','L1 R1'],['1 e 2','Enter Backspace',op+' '+cr]])+
+ bl('Wii U, 3DS e Xbox',[['Analógico','← ↑ ↓ →','Esquerdo'],['Botão da direita','X','o'],['Botão de baixo','Z','x'],['Botão de cima','S','t'],['Botão da esquerda','A','q'],['L e R','Q W','L1 R1'],['Analógico direito','I J K L','Direito'],['Direcional','T F G H','← ↑ ↓ →'],['Tela de toque','Mouse','Mouse']])+
+ bl('Saturn',[['A','Z','x'],['B','X','o'],['C','W','R1'],['X','A','q'],['Y','S','t'],['Z','Q','L1'],['L e R','E R','L2 R2'],['Start','Enter',op]])+
+ bl('Mega Drive',[['Direcional','← ↑ ↓ →','← ↑ ↓ →'],['A','A','q'],['B','Z','x'],['C','X','o'],['Start','Enter',op]])+
+ bl('Durante o jogo',[['Fechar o jogo','Esc',cr+' '+op],['Menu do emulador','F1','L3 R3'],...(controle?[]:[['Salvar o ponto exato','F2',''],['Voltar ao ponto salvo','F4',''],['Acelerar','Espaço','']])])+
+ `</div><p class="modo" style="margin-top:22px">${controle?'Para salvar ou carregar o ponto exato pelo controle, abra o menu do emulador. ':'No PS2, Esc abre o menu com a opção de fechar o jogo. '}No PS3, os botões são definidos dentro do próprio RPCS3, em Configurar.</p>`;
+}
+function textoSair(){$('#sair').innerHTML=controle?`Para sair do jogo, segure <b>${nomeSel()} + ${nomeSta()}</b> no controle.`:'Para sair do jogo, pressione <b>Esc</b>.'}
+function modo(c){if(controle===c)return;controle=c;document.body.classList.toggle('controle',c);legenda();textoSair();
+ if(V.tela==='ctl')telaCtl($('#topo'),$('#tela'));else if(V.tela==='fav')listar();if(c&&(!document.activeElement||document.activeElement===document.body))focar()}
+const S={x:'<svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8"/></svg>',o:'<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.500"/></svg>',t:'<svg viewBox="0 0 12 12"><path d="M6 1.500l5 8.500H1z"/></svg>',q:'<svg viewBox="0 0 12 12"><path d="M1.700 1.700h8.600v8.600H1.700z"/></svg>'};
+function legenda(){const i=V.tela==='inicio',e=['emus','add','ctl'].includes(V.tela),b=(s,k,n)=>`<span>${controle?`<i class="bt">${S[s]}</i>`:`<i class="tecla" style="font-style:normal">${k}</i>`}${n}</span>`;
+ $('#legenda').innerHTML=b('x','Enter',i||e?'Abrir':'Jogar')+(i?'':b('o','Esc','Voltar'))+(e?'':b('t','F','Favoritar'))+(i||e?'':b('q','/','Procurar'))}
+async function favoritar(id){try{const r=await api('favorito',id);const j=E.jogos.find(j=>j.id===id);j.favorito=r.favorito;avisar(r.favorito?'Adicionado aos favoritos':'Removido dos favoritos');
+ if(V.tela==='fav'&&!r.favorito){const ks=[...document.querySelectorAll('[data-jogar]')].map(x=>x.dataset.k),i=ks.indexOf(id);desenhar();focar(ks[i+1]||ks[i-1])}
+ else{document.querySelectorAll(`[data-fav="${CSS.escape(id)}"]`).forEach(b=>b.setAttribute('aria-pressed',r.favorito));if(V.tela==='inicio'){const k=id;desenhar();focar(k)}}}catch(e){avisar(e.message)}}
+async function jogar(id){try{await api('jogar',id);if(id.startsWith('pc/'))avisar('Abrindo o jogo');else mostrarJogando(id)}catch(e){avisar(e.message)}}
+function mostrarJogando(id){const d=$('#jogando'),j=E.jogos.find(j=>j.id===id);d.querySelector('h2').textContent=j?j.nome:'Jogo aberto';d.hidden=false;textoSair()}
+document.addEventListener('click',async ev=>{const b=ev.target.closest('button');if(!b)return;const d=b.dataset;
+ try{if(d.fav)return favoritar(d.fav);if(d.jogar)return jogar(d.jogar);if(d.abre)return $('#'+d.abre).click();if(d.escolher){await api('escolher',d.escolher);return sondar()}if('limpar'in d){await api('limpar','');return sondar()}if('cancelar'in d){envio?.x?.abort();if(envio)envio.fim=true;return}if(d.emp)return ir({tela:'emp',id:d.emp});if(d.ir)return ir({tela:d.ir});if('voltar'in d)return voltar();
+ if('filtro'in d){filtro=d.filtro;desenhar();focar('f-'+filtro);return}if('pasta'in d)return await api('pasta',d.pasta);if('capas'in d){avisar('Buscando capas');const n=await api('capas','');await carregar();return avisar(n?(n===1?'1 capa adicionada':n+' capas adicionadas'):'Nenhuma capa nova encontrada')}if('atualizar'in d){await carregar();return avisar('Lista atualizada')}
+ if(d.instalar){await api('instalar',d.instalar);return sondar()}if(d.config)return await api('configurar',d.config);if(d.pagina)return await api('pagina',d.pagina)}catch(e){avisar(e.message)}});
+document.addEventListener('input',e=>{if(e.target.id==='busca'){busca=e.target.value;listar()}});
+function mover(dx,dy){if(V.tela==='ctl'&&dy){$('#tela').scrollBy({top:dy*160});return}const a=document.activeElement,todos=[...document.querySelectorAll('[data-k],#busca')].filter(e=>e.offsetParent&&!e.disabled);if(!todos.includes(a))return focar();
+ const r=a.getBoundingClientRect(),cx=r.x+r.width/2,cy=r.y+r.height/2;let m=null,mv=1e9;
+ for(const e of todos){if(e===a)continue;const q=e.getBoundingClientRect(),x=q.x+q.width/2-cx,y=q.y+q.height/2-cy;
+  if(dx){if(x*dx<=4||Math.min(q.bottom,r.bottom)-Math.max(q.top,r.top)<=0)continue;const v=Math.abs(x);if(v<mv){mv=v;m=e}}
+  else{const beira=dy>0?q.top-r.bottom:r.top-q.bottom;if(beira<-6)continue;const fora=Math.max(0,Math.max(q.left-r.right,r.left-q.right)),v=beira*3+fora*2+Math.abs(x)*.3;if(v<mv){mv=v;m=e}}}
+ if(m){m.focus();m.scrollIntoView({block:'nearest'})}}
+const parado=()=>!$('#jogando').hidden;
+function acao(n){if(parado())return;const a=document.activeElement;
+ if(n==='ok'){if(a&&a.click&&a!==document.body)a.click();else focar()}else if(n==='volta')voltar();
+ else if(n==='fav'){if(a?.dataset?.jogar)favoritar(a.dataset.jogar)}else if(n==='busca'){const b=$('#busca');if(b)b.focus()}}
+// --- adicionar jogos ---
+async function lerEntrada(en,pre,l){if(en.isFile)l.push({f:await new Promise((o,n)=>en.file(o,n)),p:pre+en.name});
+ else if(en.isDirectory){const r=en.createReader();for(;;){const v=await new Promise((o,n)=>r.readEntries(o,n));if(!v.length)break;for(const x of v)await lerEntrada(x,pre+en.name+'/',l)}}}
+async function enviar(l){if(!l.length)return;if(envio||imp.ocupado)return avisar('Espere a cópia atual terminar.');
+ const ses=[...crypto.getRandomValues(new Uint8Array(8))].map(b=>b.toString(16).padStart(2,'0')).join('');
+ envio={total:l.reduce((a,x)=>a+x.f.size,0)||1,feito:0,nome:'',fim:false};if(V.tela!=='add')ir({tela:'add'});else desenhar();
+ const pinta=()=>{if(V.tela!=='add'||!envio)return;const p=Math.round(envio.feito/envio.total*100),z=$('.solta');const h=z?.querySelector('h2'),b=z?.querySelector('.barra i'),n=z?.querySelector('p');if(h)h.textContent=`Copiando ${p}%`;if(b)b.style.width=p+'%';if(n)n.textContent=envio.nome};
+ let base=0;try{for(const x of l){if(envio.fim)throw Error('');envio.nome=x.p;pinta();
+  await new Promise((ok,no)=>{const q=envio.x=new XMLHttpRequest;q.open('POST','api/receber?s='+ses+'&p='+encodeURIComponent(x.p));q.upload.onprogress=e=>{envio.feito=base+e.loaded;pinta()};
+   q.onload=()=>{if(q.status===200)ok();else{let m='Não foi possível copiar.';try{m=JSON.parse(q.responseText).erro}catch{}no(Error(m))}};q.onerror=()=>no(Error('Não foi possível copiar.'));q.onabort=()=>no(Error(''));q.send(x.f)});
+  base+=x.f.size;envio.feito=base}
+  envio=null;imp.ocupado=true;desenhar();await api('importar',ses);sondar()}
+ catch(e){envio=null;imp.ocupado=false;api('cancelar',ses).catch(()=>{});desenhar();avisar(e.message||'Cópia cancelada')}}
+for(const id of['arqs','pasta'])$('#'+id).addEventListener('change',e=>{const l=[...e.target.files].map(f=>({f,p:f.webkitRelativePath||f.name}));e.target.value='';enviar(l)});
+let dentro=0;const temArq=e=>[...(e.dataTransfer?.types||[])].includes('Files');
+addEventListener('dragenter',e=>{if(temArq(e)){e.preventDefault();dentro++;$('#cobre').hidden=false}});
+addEventListener('dragleave',e=>{if(temArq(e)&&--dentro<=0){dentro=0;$('#cobre').hidden=true}});
+addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',async e=>{e.preventDefault();dentro=0;$('#cobre').hidden=true;const es=[...e.dataTransfer.items].filter(i=>i.kind==='file').map(i=>[i.webkitGetAsEntry?.(),i.getAsFile()]),l=[];
+ try{for(const[en,f]of es)if(en)await lerEntrada(en,'',l);else if(f)l.push({f,p:f.name});enviar(l)}catch{avisar('Não consegui ler esse arquivo. Tente pelo botão Escolher arquivos.')}});
+// --- teclado e mouse x controle ---
+let mx=null,my=null;
+addEventListener('mousemove',e=>{if(mx!==null&&Math.abs(e.screenX-mx)+Math.abs(e.screenY-my)>3)modo(false);if(mx===null||!controle||Math.abs(e.screenX-mx)+Math.abs(e.screenY-my)>3){mx=e.screenX;my=e.screenY}});
+addEventListener('mousedown',()=>modo(false));addEventListener('wheel',()=>modo(false),{passive:true});
+document.addEventListener('keydown',e=>{modo(false);const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key],b=e.target.id==='busca';
+ if(parado())return;if(d&&!(b&&d[0])){e.preventDefault();return mover(...d)}
+ if(e.key==='Escape'){e.preventDefault();return b?focar('f-'+filtro):acao('volta')}if(b)return;
+ if(e.key==='f'||e.key==='F')acao('fav');else if(e.key==='/'){e.preventDefault();acao('busca')}});
+let antes={},rep={};
+function lerControle(){const agora=performance.now();
+ for(const g of navigator.getGamepads?navigator.getGamepads():[]){if(!g||!document.hasFocus())continue;const p=i=>g.buttons[i]?.pressed,k=g.index,
+  st={ok:p(0),volta:p(1),busca:p(2),fav:p(3),c:p(12)||g.axes[1]<-.6,b:p(13)||g.axes[1]>.6,e:p(14)||g.axes[0]<-.6,d:p(15)||g.axes[0]>.6},primeira=!antes[k],v=antes[k]||(antes[k]={...st});
+  if(primeira&&Object.values(st).some(Boolean)){ps5=!/xbox|xinput|045e/i.test(g.id);modo(true)}
+  for(const n in st){const novo=st[n]&&!v[n];if(novo){const era=ps5;ps5=!/xbox|xinput|045e/i.test(g.id);if(era!==ps5&&controle){legenda();if(V.tela==='ctl')telaCtl($('#topo'),$('#tela'))}modo(true)}
+   if('cbed'.includes(n)&&n.length===1){if(novo)rep[k+n]=agora+380;if(!parado()&&(novo||st[n]&&agora>rep[k+n])){if(!novo)rep[k+n]=agora+110;mover(...{c:[0,-1],b:[0,1],e:[-1,0],d:[1,0]}[n])}}
+   else if(novo)acao(n)}
+  antes[k]=st}
+ requestAnimationFrame(lerControle)}
+let sond=false;
+async function sondar(){if(sond)return;sond=true;try{const s=await api('situacao'),emuAntes=inst?.emu,ativaAntes=inst&&inst.ativa;inst=s.instalacao.emu?s.instalacao:null;
+  const d=$('#jogando');if(s.rodando&&d.hidden)mostrarJogando(s.rodando);else if(!s.rodando&&!d.hidden){d.hidden=true;await carregar()}
+  if(s.erro)avisar(s.erro);
+  if(s.capas!==capasVer){capasVer=s.capas;E=await api('estado');if(['emp','fav'].includes(V.tela)){const k=document.activeElement?.dataset?.k;listar();if(k)document.querySelector(`[data-k="${CSS.escape(k)}"]`)?.focus({preventScroll:true})}}
+  const im=s.importacao;if(im.versao!==imp.versao&&!envio){const pri=imp.versao<0,novos=im.itens.some(x=>!imp.itens.some(y=>y.nome===x.nome&&y.estado===x.estado&&y.jogo===x.jogo))||imp.ocupado&&!im.ocupado;imp=im;imp.itens=im.itens||[];
+   if(!im.ocupado&&novos&&im.itens.length&&!pri){const k=document.activeElement?.dataset?.k;E=await api('estado');const r=im.itens[0];
+    if(V.tela==='add'){desenhar();if(!k||!document.querySelector(`[data-k="${CSS.escape(k)}"]`))focar()}
+    else if(im.itens.some(x=>x.estado==='escolher'||x.estado==='erro')&&$('#jogando').hidden)ir({tela:'add'});
+    else{desenhar();avisar(r.nome+(r.estado==='ok'?' foi adicionado':': '+(r.msg||'')))}}
+   else if(V.tela==='add')desenhar()}
+  const be=$('[data-k="b-emus"]');if(be)be.textContent=rotuloEmus();
+  if(inst&&!inst.ativa&&(ativaAntes||emuAntes!==inst.emu)){await carregar();if(!inst.erro)avisar('Emulador instalado')}else if(inst&&inst.ativa&&V.tela==='emus'){const k=document.activeElement?.dataset?.k;telaEmus($('#topo'),$('#tela'));if(k)focar(k)}}catch{}sond=false}
+setInterval(sondar,900);document.addEventListener('contextmenu',e=>e.preventDefault());
+carregar().then(()=>{focar('e-fav');lerControle()});
+</script></body></html>

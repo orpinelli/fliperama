@@ -1,0 +1,9 @@
+*.exe
+*.log
+/dados.json*
+/bios/
+/saves/
+/jogos/
+/emuladores/
+/imagens/
+/novos jogos/

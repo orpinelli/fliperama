@@ -1,0 +1,33 @@
+{
+  "empresas": [
+    {"id": "sony", "nome": "PlayStation", "cor": "#5b8cff"},
+    {"id": "nintendo", "nome": "Nintendo", "cor": "#ff6b5e"},
+    {"id": "sega", "nome": "Sega", "cor": "#3fc1c9"},
+    {"id": "outros", "nome": "Outros", "cor": "#c792ea"}
+  ],
+  "sistemas": [
+    {"id": "ps1", "empresa": "sony", "nome": "PlayStation 1", "curto": "PS1", "ext": ["cue", "chd", "pbp", "m3u", "ccd", "iso", "img", "bin"], "emulador": "retroarch", "nucleo": "pcsx_rearmed"},
+    {"id": "ps2", "empresa": "sony", "nome": "PlayStation 2", "curto": "PS2", "ext": ["iso", "chd", "cso", "zso", "gz", "bin"], "emulador": "pcsx2"},
+    {"id": "ps3", "empresa": "sony", "nome": "PlayStation 3", "curto": "PS3", "ext": ["iso"], "emulador": "rpcs3"},
+    {"id": "psp", "empresa": "sony", "nome": "PSP", "curto": "PSP", "ext": ["iso", "cso", "chd", "pbp"], "emulador": "retroarch", "nucleo": "ppsspp"},
+    {"id": "vita", "empresa": "sony", "nome": "PS Vita", "curto": "Vita", "ext": ["vpk"], "emulador": "retroarch", "nucleo": "vita3k"},
+    {"id": "nes", "empresa": "nintendo", "nome": "Nintendo (NES)", "curto": "NES", "ext": ["nes", "fds", "unf", "unif", "zip"], "emulador": "retroarch", "nucleo": "mesen"},
+    {"id": "snes", "empresa": "nintendo", "nome": "Super Nintendo", "curto": "SNES", "ext": ["sfc", "smc", "swc", "fig", "zip"], "emulador": "retroarch", "nucleo": "snes9x"},
+    {"id": "n64", "empresa": "nintendo", "nome": "Nintendo 64", "curto": "N64", "ext": ["z64", "n64", "v64"], "emulador": "retroarch", "nucleo": "mupen64plus_next"},
+    {"id": "gc", "empresa": "nintendo", "nome": "GameCube", "curto": "GC", "ext": ["iso", "gcm", "rvz", "gcz", "ciso", "wia"], "emulador": "retroarch", "nucleo": "dolphin"},
+    {"id": "wii", "empresa": "nintendo", "nome": "Wii", "curto": "Wii", "ext": ["iso", "wbfs", "rvz", "gcz", "ciso", "wia", "wad"], "emulador": "retroarch", "nucleo": "dolphin"},
+    {"id": "wiiu", "empresa": "nintendo", "nome": "Wii U", "curto": "Wii U", "ext": ["wua", "wux", "wud", "rpx"], "emulador": "retroarch", "nucleo": "cemu"},
+    {"id": "gb", "empresa": "nintendo", "nome": "Game Boy", "curto": "GB", "ext": ["gb", "zip"], "emulador": "retroarch", "nucleo": "gambatte"},
+    {"id": "gbc", "empresa": "nintendo", "nome": "Game Boy Color", "curto": "GBC", "ext": ["gbc", "gb", "zip"], "emulador": "retroarch", "nucleo": "gambatte"},
+    {"id": "gba", "empresa": "nintendo", "nome": "Game Boy Advance", "curto": "GBA", "ext": ["gba", "zip"], "emulador": "retroarch", "nucleo": "mgba"},
+    {"id": "nds", "empresa": "nintendo", "nome": "Nintendo DS", "curto": "DS", "ext": ["nds"], "emulador": "retroarch", "nucleo": "melondsds"},
+    {"id": "3ds", "empresa": "nintendo", "nome": "Nintendo 3DS", "curto": "3DS", "ext": ["3ds", "cci", "cxi", "3dsx", "zcci"], "emulador": "retroarch", "nucleo": "azahar"},
+    {"id": "md", "empresa": "sega", "nome": "Mega Drive", "curto": "MD", "ext": ["md", "gen", "smd", "bin"], "emulador": "retroarch", "nucleo": "genesis_plus_gx"},
+    {"id": "sms", "empresa": "sega", "nome": "Master System", "curto": "MS", "ext": ["sms", "gg"], "emulador": "retroarch", "nucleo": "genesis_plus_gx"},
+    {"id": "saturn", "empresa": "sega", "nome": "Sega Saturn", "curto": "SS", "ext": ["cue", "chd", "ccd", "m3u"], "emulador": "retroarch", "nucleo": "mednafen_saturn"},
+    {"id": "xbox", "empresa": "outros", "nome": "Xbox", "curto": "Xbox", "ext": ["iso", "xiso"], "emulador": "retroarch", "nucleo": "xemu"},
+    {"id": "pce", "empresa": "outros", "nome": "PC Engine", "curto": "PCE", "ext": ["pce", "sgx", "cue", "chd"], "emulador": "retroarch", "nucleo": "mednafen_pce"},
+    {"id": "ws", "empresa": "outros", "nome": "WonderSwan", "curto": "WS", "ext": ["ws", "wsc"], "emulador": "retroarch", "nucleo": "mednafen_wswan"},
+    {"id": "pc", "empresa": "outros", "nome": "Jogos de PC", "curto": "PC", "ext": ["lnk", "url"], "emulador": "windows", "nucleo": ""}
+  ]
+}
