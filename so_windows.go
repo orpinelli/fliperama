@@ -70,6 +70,72 @@ func assumir(base string) bool {
 	return false
 }
 
+var (
+	user32        = windows.NewLazySystemDLL("user32.dll")
+	hwndFliperama uintptr
+)
+
+// paraFrente ativa uma janela mesmo quando outro programa está em uso.
+func paraFrente(h uintptr) {
+	atual, _, _ := user32.NewProc("GetForegroundWindow").Call()
+	dela, _, _ := user32.NewProc("GetWindowThreadProcessId").Call(atual, 0)
+	alvo, _, _ := user32.NewProc("GetWindowThreadProcessId").Call(h, 0)
+	juntar := user32.NewProc("AttachThreadInput")
+	if dela != 0 && alvo != 0 && dela != alvo {
+		juntar.Call(dela, alvo, 1)
+		defer juntar.Call(dela, alvo, 0)
+	}
+	user32.NewProc("BringWindowToTop").Call(h)
+	user32.NewProc("SetForegroundWindow").Call(h)
+}
+
+const semMoverNemRedimensionar = 0x0001 | 0x0002
+
+// trazerFliperama põe a janela por cima do jogo para mostrar a lista de saves.
+func trazerFliperama() {
+	h := hwndFliperama
+	if h == 0 {
+		return
+	}
+	if min, _, _ := user32.NewProc("IsIconic").Call(h); min != 0 {
+		user32.NewProc("ShowWindow").Call(h, 9)
+	}
+	user32.NewProc("SetWindowPos").Call(h, ^uintptr(0), 0, 0, 0, 0, semMoverNemRedimensionar|0x0040) // sempre por cima
+	paraFrente(h)
+}
+
+// trazerJogo devolve a tela ao emulador.
+func trazerJogo(pid int) {
+	if hwndFliperama != 0 {
+		user32.NewProc("SetWindowPos").Call(hwndFliperama, ^uintptr(1), 0, 0, 0, 0, semMoverNemRedimensionar|0x0010)
+	}
+	jogoPid, jogoHwnd = uint32(pid), 0
+	user32.NewProc("EnumWindows").Call(acharJogo, 0)
+	if jogoHwnd != 0 {
+		paraFrente(jogoHwnd)
+	}
+}
+
+var (
+	jogoPid   uint32
+	jogoHwnd  uintptr
+	acharJogo = windows.NewCallback(func(h, _ uintptr) uintptr {
+		var pid uint32
+		user32.NewProc("GetWindowThreadProcessId").Call(h, uintptr(unsafe.Pointer(&pid)))
+		v, _, _ := user32.NewProc("IsWindowVisible").Call(h)
+		if pid != jogoPid || v == 0 {
+			return 1
+		}
+		var r struct{ e, t, d, b int32 }
+		user32.NewProc("GetWindowRect").Call(h, uintptr(unsafe.Pointer(&r)))
+		if r.d-r.e < 300 {
+			return 1
+		}
+		jogoHwnd = h
+		return 0
+	})
+)
+
 func janela(a *App, url string) {
 	w := webview2.NewWithOptions(webview2.WebViewOptions{
 		AutoFocus:     true,
@@ -91,6 +157,7 @@ func janela(a *App, url string) {
 	}
 	a.log("janela aberta")
 	defer w.Destroy()
+	hwndFliperama = uintptr(w.Window())
 	w.Navigate(url)
 	w.Run()
 }

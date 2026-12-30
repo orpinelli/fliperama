@@ -13,3 +13,5 @@ func aviso(t string)            { fmt.Println(t) }
 func assumir(string) bool       { return true }
 func jaAberto() bool            { return false }
 func janela(a *App, url string) { fmt.Println(url); select {} }
+func trazerFliperama()          { fmt.Println("trazer fliperama") }
+func trazerJogo(pid int)        { fmt.Println("trazer jogo") }

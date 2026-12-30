@@ -17,6 +17,11 @@ você possui.
 - Reúne os jogos por empresa e videogame, com favoritos, jogados recentemente e tempo de jogo.
 - Funciona com teclado e mouse ou com controle, como o de PS5; os botões mostrados
   na tela mudam conforme o que estiver em uso.
+- Mostra ao lado do jogo as teclas de cada videogame e botões de salvar, volume e menu. Sempre que
+  possível, a tecla é a própria letra do botão.
+- Salva em qualquer momento, quantas vezes você quiser, e volta a qualquer ponto por uma lista com
+  imagem, data e hora (exceto PS2 e PS3, que usam os próprios emuladores, e Wii U e PS Vita).
+- No Nintendo DS, mostra a tela principal grande e a de toque ao lado.
 - Guarda tudo na própria pasta: jogos, saves, capas e emuladores.
 
 ![Lista de jogos](docs/img/nintendo.png)
@@ -65,6 +70,8 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o F
 | `app.go` | biblioteca, abertura dos jogos e comunicação com a tela |
 | `identificar.go`, `importar.go` | descobrem o videogame e guardam o jogo |
 | `emuladores.go`, `teclas.go` | instalam e configuram os emuladores |
+| `painel.go`, `web/painel.js` | desenham as teclas e os botões ao lado do jogo |
+| `saves.go` | lista de saves e carregamento |
 | `capas.go` | busca as capas |
 | `sistemas.json` | lista de videogames e emuladores |
 | `web/index.html` | tela do aplicativo |

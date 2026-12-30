@@ -78,13 +78,21 @@ footer span{display:flex;align-items:center;gap:8px}
 #aviso{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);background:var(--texto);color:var(--fundo);padding:12px 20px;border-radius:10px;font-weight:600;max-width:80vw}
 #jogando{position:fixed;inset:0;background:var(--fundo);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:30px}
 #jogando h2{font-size:34px}#jogando p{color:var(--suave)}
+#saves{position:fixed;inset:0;background:var(--fundo);overflow:auto;padding:0 40px 40px;z-index:5}
+#saves .cab{position:sticky;top:0;background:var(--fundo);display:flex;align-items:center;gap:14px;padding:22px 0 16px;z-index:1}#saves h2{font-size:30px;flex:1;line-height:1.1}
+.lsaves{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:20px}
+.sv{background:var(--painel);border:1px solid var(--linha);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.sv .ir{display:block;width:100%;border-radius:14px 14px 0 0}.sv .ir:hover b{text-decoration:underline}.sv img,.sv .semimg{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#000}
+.sv .semimg{display:grid;place-items:center;color:var(--suave)}.sv .ir span{display:block;padding:12px 16px 4px}.sv b{font-size:18px}.sv small{display:block;color:var(--suave);font-size:14px}
+.sv .fora{align-self:flex-end;color:var(--suave);font-size:14px;padding:6px 12px 10px;border-radius:8px}.sv .fora:hover,.sv .fora.certeza{color:#ff9d8f}
 [hidden]{display:none!important}
 @media(max-width:720px){header,main,footer{padding-left:18px;padding-right:18px}.estante{height:200px}.filtros input{margin-left:0;width:100%}.emu{grid-template-columns:1fr}.emu .botoes{grid-row:auto;grid-column:1}footer{gap:14px;flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
 <header id="topo"></header><main id="tela"></main><footer id="legenda"></footer>
 <div id="aviso" role="status" hidden></div>
-<div id="jogando" hidden><h2></h2><p id="sair"></p></div><div id="cobre" hidden>Solte aqui para adicionar</div><input type="file" id="arqs" multiple hidden><input type="file" id="pasta" webkitdirectory hidden>
+<div id="jogando" hidden><h2></h2><p id="sair"></p></div><div id="saves" role="dialog" aria-label="Meus saves" hidden></div><div id="cobre" hidden>Solte aqui para adicionar</div><input type="file" id="arqs" multiple hidden><input type="file" id="pasta" webkitdirectory hidden>
+<script src="painel.js"></script>
 <script>
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const COR='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-10-9.3C.2 8 2.200 3.500 6.300 3.500c2.400 0 4.300 1.300 5.700 3.300 1.400-2 3.300-3.300 5.700-3.300 4.100 0 6.100 4.500 4.300 8.200C19.500 16.400 12 21 12 21z"/></svg>';
@@ -96,7 +104,7 @@ const plural=n=>n===1?'1 jogo':n+' jogos';
 async function carregar(){E=await api('estado');desenhar()}
 function ir(v){pilha.push({v:V,f:document.activeElement?.dataset?.k,filtro});V=v;filtro='';busca='';desenhar();focar()}
 function voltar(){if(!pilha.length)return;const p=pilha.pop();V=p.v;filtro=p.filtro;busca='';desenhar();focar(p.f)}
-function focar(k){const e=(k&&document.querySelector(`[data-k="${CSS.escape(k)}"]`))||$('#tela [data-jogar]')||$('#tela [data-k]');if(e)e.focus({preventScroll:false})}
+function focar(k){if(listaSaves)return(document.querySelector('[data-carregar]')||document.querySelector('[data-continuar]'))?.focus();const e=(k&&document.querySelector(`[data-k="${CSS.escape(k)}"]`))||$('#tela [data-jogar]')||$('#tela [data-k]');if(e)e.focus({preventScroll:false})}
 function cartao(j){const s=sis(j.sistema),c=emp(s.empresa).cor;
  return `<div class="jogo" style="--cor:${esc(c)}"><button class="foco" data-k="${esc(j.id)}" data-jogar="${esc(j.id)}"><div class="capa">${j.capa?`<img src="${esc(j.capa)}" alt="" loading="lazy">`:`<div class="sem">${esc(j.nome)}</div>`}</div><div class="titulo">${esc(j.nome)}</div><div class="info">${esc(s.curto)}${j.minutos?` · ${j.minutos<60?j.minutos+' min':Math.floor(j.minutos/60)+' h'}`:''}</div></button><button class="cor" tabindex="-1" data-fav="${esc(j.id)}" aria-pressed="${j.favorito}" aria-label="Favoritar ${esc(j.nome)}">${COR}</button></div>`}
 function desenhar(){
@@ -146,20 +154,18 @@ function telaAdd(h,t){
 }
 const te=k=>k.split(' ').map(x=>`<i class="tecla" style="font-style:normal">${x}</i>`).join(''),bo=k=>k.split(' ').map(x=>S[x]?`<i class="bt">${S[x]}</i>`:`<i class="tecla" style="font-style:normal">${x}</i>`).join('');
 const nomeSel=()=>ps5?'Create':'Select',nomeSta=()=>ps5?'Options':'Start';
+// mesma tabela que configura o emulador, vinda do servidor
+function botoesDe(s){const c=s.controle,G=ps5?{x:'t',a:'o',b:'x',y:'q',l:'L1',r:'R1',l2:'L2',r2:'R2',l3:'L3',r3:'R3'}:{x:'Y',a:'B',b:'A',y:'X',l:'LB',r:'RB',l2:'LT',r2:'RT',l3:'L3',r3:'R3'},D={setas:'↑ ← ↓ →',ijkl:'I J K L',tfgh:'T F G H'};
+ return[['Direcional',D[c.dir],'↑ ← ↓ →'],...(c.esq?[['Analógico',D[c.esq],'Esquerdo'],['Analógico direito',D[c.dire],'Direito']]:[]),
+  ...['a','b','x','y','l','r','l2','r2','l3','r3','start','select'].map(b=>c.teclas.find(t=>t.b===b)).filter(Boolean).map(t=>[esc(t.n),NOME_TECLA[t.t]||t.t.toUpperCase(),t.b==='start'?nomeSta():t.b==='select'?nomeSel():G[t.b]]),
+  ...(['nds','3ds','wiiu'].includes(s.id)?[['Tela de toque','Mouse','Mouse']]:[])]}
 function telaCtl(h,t){
  h.innerHTML='<h1>Controles</h1><button class="acao" data-voltar data-k="b-volta">Voltar</button>';
  const bl=(n,l)=>`<section><h2>${n}</h2><dl>${l.map(([a,k,c])=>`<dt>${a}</dt><dd>${controle?bo(c):te(k)}</dd>`).join('')}</dl></section>`,cr=nomeSel(),op=nomeSta();
  t.innerHTML=`<p class="modo">${controle?`Mostrando os botões do controle${ps5?' de PS5':''}. Mexa no mouse ou no teclado para ver as teclas.`:'Mostrando as teclas do teclado. Aperte um botão do controle para ver os botões dele.'} Dentro do jogo, os dois funcionam ao mesmo tempo.</p><div class="ctl">`+
- bl('PlayStation, PS2 e PSP',[['Direcional','← ↑ ↓ →','← ↑ ↓ →'],['✕','Z','x'],['◯','X','o'],['□','A','q'],['△','S','t'],['L1 e R1','Q W','L1 R1'],['L2 e R2','E R','L2 R2'],['Start','Enter',op],['Select','Backspace',cr],['Analógico esquerdo','I J K L','Esquerdo'],['Analógico direito','T F G H','Direito']])+
- bl('Nintendo',[['Direcional','← ↑ ↓ →','← ↑ ↓ →'],['A','X','o'],['B','Z','x'],['X','S','t'],['Y','A','q'],['L e R','Q W','L1 R1'],['Start','Enter',op],['Select','Backspace',cr],['DS: tela de toque','Mouse','Mouse']])+
- bl('Nintendo 64',[['Analógico','← ↑ ↓ →','Esquerdo'],['A','Z','x'],['B','A','q'],['Z','E','L2'],['L e R','Q W','L1 R1'],['Botões C','I J K L','Direito'],['Direcional','T F G H','← ↑ ↓ →'],['Start','Enter',op]])+
- bl('GameCube',[['Analógico','← ↑ ↓ →','Esquerdo'],['A','X','o'],['B','Z','x'],['X','S','t'],['Y','A','q'],['Z','W','R1'],['L e R','E R','L2 R2'],['Botão C','I J K L','Direito'],['Direcional','T F G H','← ↑ ↓ →'],['Start','Enter',op]])+
- bl('Wii',[['Nunchuk','← ↑ ↓ →','Esquerdo'],['A','X','o'],['B','Z','x'],['C','S','t'],['Z','A','q'],['Chacoalhar','R','R2'],['− e +','Q W','L1 R1'],['1 e 2','Enter Backspace',op+' '+cr]])+
- bl('Wii U, 3DS e Xbox',[['Analógico','← ↑ ↓ →','Esquerdo'],['Botão da direita','X','o'],['Botão de baixo','Z','x'],['Botão de cima','S','t'],['Botão da esquerda','A','q'],['L e R','Q W','L1 R1'],['Analógico direito','I J K L','Direito'],['Direcional','T F G H','← ↑ ↓ →'],['Tela de toque','Mouse','Mouse']])+
- bl('Saturn',[['A','Z','x'],['B','X','o'],['C','W','R1'],['X','A','q'],['Y','S','t'],['Z','Q','L1'],['L e R','E R','L2 R2'],['Start','Enter',op]])+
- bl('Mega Drive',[['Direcional','← ↑ ↓ →','← ↑ ↓ →'],['A','A','q'],['B','Z','x'],['C','X','o'],['Start','Enter',op]])+
- bl('Durante o jogo',[['Fechar o jogo','Esc',cr+' '+op],['Menu do emulador','F1','L3 R3'],...(controle?[]:[['Salvar o ponto exato','F2',''],['Voltar ao ponto salvo','F4',''],['Acelerar','Espaço','']])])+
- `</div><p class="modo" style="margin-top:22px">${controle?'Para salvar ou carregar o ponto exato pelo controle, abra o menu do emulador. ':'No PS2, Esc abre o menu com a opção de fechar o jogo. '}No PS3, os botões são definidos dentro do próprio RPCS3, em Configurar.</p>`;
+ bl('Durante o jogo',[...(controle?[]:[['Salvar','F2',''],['Meus saves','F4',''],['Volume','F10 F11',''],['Mudo','F9',''],['Acelerar','Espaço','']]),['Menu do emulador','F1','L3 R3'],['Fechar o jogo','Esc',cr+' '+op]])+
+ E.sistemas.filter(s=>s.emulador==='retroarch'||s.id==='ps2').map(s=>bl(s.nome,botoesDe(s))).join('')+
+ `</div><p class="modo" style="margin-top:22px">${controle?'Salvar e Meus saves ficam nos botões ao lado do jogo, com o mouse, ou no menu do emulador. ':'No PS2, Esc abre o menu com a opção de fechar o jogo. '}No PS3, os botões são definidos dentro do próprio RPCS3, em Configurar.</p>`;
 }
 function textoSair(){$('#sair').innerHTML=controle?`Para sair do jogo, segure <b>${nomeSel()} + ${nomeSta()}</b> no controle.`:'Para sair do jogo, pressione <b>Esc</b>.'}
 function modo(c){if(controle===c)return;controle=c;document.body.classList.toggle('controle',c);legenda();textoSair();
@@ -170,21 +176,40 @@ function legenda(){const i=V.tela==='inicio',e=['emus','add','ctl'].includes(V.t
 async function favoritar(id){try{const r=await api('favorito',id);const j=E.jogos.find(j=>j.id===id);j.favorito=r.favorito;avisar(r.favorito?'Adicionado aos favoritos':'Removido dos favoritos');
  if(V.tela==='fav'&&!r.favorito){const ks=[...document.querySelectorAll('[data-jogar]')].map(x=>x.dataset.k),i=ks.indexOf(id);desenhar();focar(ks[i+1]||ks[i-1])}
  else{document.querySelectorAll(`[data-fav="${CSS.escape(id)}"]`).forEach(b=>b.setAttribute('aria-pressed',r.favorito));if(V.tela==='inicio'){const k=id;desenhar();focar(k)}}}catch(e){avisar(e.message)}}
-async function jogar(id){try{await api('jogar',id);if(id.startsWith('pc/'))avisar('Abrindo o jogo');else mostrarJogando(id)}catch(e){avisar(e.message)}}
+// desenha a ajuda que aparece em volta do jogo; se algo falhar, o jogo abre sem ela
+async function prepararPainel(id){try{const j=E.jogos.find(j=>j.id===id),s=j&&sis(j.sistema);if(!s||s.emulador!=='retroarch')return;
+ const d=devicePixelRatio||1,p=desenharPainel(s,Math.round(screen.width*d),Math.round(screen.height*d),controle,ps5);
+ await fetch('api/painel',{method:'POST',body:JSON.stringify(p)})}catch(e){console.error(e)}}
+async function jogar(id){try{await prepararPainel(id);await api('jogar',id);if(id.startsWith('pc/'))avisar('Abrindo o jogo');else mostrarJogando(id)}catch(e){avisar(e.message)}}
+// --- lista de saves, aberta de dentro do jogo ---
+let listaSaves=null;
+function quandoFoi(ms){const d=new Date(ms),h=new Date(),hora=d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}),dia=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()).getTime(),n=Math.round((dia(h)-dia(d))/864e5);
+ return[n===0?'Hoje':n===1?'Ontem':d.toLocaleDateString('pt-BR',{day:'numeric',month:'long',...(d.getFullYear()===h.getFullYear()?{}:{year:'numeric'})}),hora]}
+function pintarSaves(){const d=$('#saves'),j=E.jogos.find(j=>j.id===listaSaves.jogo);
+ d.innerHTML=`<div class="cab"><h2>Meus saves${j?` <span style="color:var(--suave);font-size:18px;font-weight:500">${esc(j.nome)}</span>`:''}</h2><button class="acao forte" data-k="s-continuar" data-continuar>Continuar jogando</button></div>`+
+ (listaSaves.l.length?`<div class="lsaves">${listaSaves.l.map((s,i)=>{const[a,b]=quandoFoi(s.quando);return `<div class="sv"><button class="ir" data-k="s-${s.n}" data-carregar="${s.n}">${s.imagem?`<img alt="" src="api/miniatura?n=${s.n}&t=${s.quando}">`:'<i class="semimg">Sem imagem</i>'}<span><b>${a}, ${b}</b><small>${i?'Clique para voltar a este ponto':'Último save'}</small></span></button><button class="fora" data-k="x-${s.n}" data-apagar="${s.n}">Excluir</button></div>`}).join('')}</div>`
+ :'<div class="vazio"><h2>Você ainda não salvou</h2><p>Volte ao jogo e clique em Salvar, ou pressione F2. Cada vez que salvar, um novo ponto aparece aqui.</p></div>')}
+async function abrirSaves(id){listaSaves={jogo:id,l:await api('saves')};pintarSaves();$('#saves').hidden=false;(document.querySelector('[data-carregar]')||document.querySelector('[data-continuar]'))?.focus()}
+function fecharSaves(){listaSaves=null;$('#saves').hidden=true}
+async function carregarSave(n){fecharSaves();try{await api('carregar',n)}catch(e){avisar(e.message)}}
+async function continuarJogo(){fecharSaves();await api('continuar','').catch(()=>{})}
+async function apagarSave(b){if(!b.classList.contains('certeza')){b.classList.add('certeza');b.textContent='Excluir de vez?';return}
+ const i=listaSaves.l.findIndex(s=>String(s.n)===b.dataset.apagar);listaSaves.l=await api('apagarsave',b.dataset.apagar);pintarSaves();(document.querySelectorAll('[data-carregar]')[Math.max(0,i-1)]||document.querySelector('[data-continuar]'))?.focus()}
 function mostrarJogando(id){const d=$('#jogando'),j=E.jogos.find(j=>j.id===id);d.querySelector('h2').textContent=j?j.nome:'Jogo aberto';d.hidden=false;textoSair()}
 document.addEventListener('click',async ev=>{const b=ev.target.closest('button');if(!b)return;const d=b.dataset;
+ if('carregar'in d)return carregarSave(d.carregar);if('continuar'in d)return continuarJogo();if('apagar'in d)return apagarSave(b);
  try{if(d.fav)return favoritar(d.fav);if(d.jogar)return jogar(d.jogar);if(d.abre)return $('#'+d.abre).click();if(d.escolher){await api('escolher',d.escolher);return sondar()}if('limpar'in d){await api('limpar','');return sondar()}if('cancelar'in d){envio?.x?.abort();if(envio)envio.fim=true;return}if(d.emp)return ir({tela:'emp',id:d.emp});if(d.ir)return ir({tela:d.ir});if('voltar'in d)return voltar();
  if('filtro'in d){filtro=d.filtro;desenhar();focar('f-'+filtro);return}if('pasta'in d)return await api('pasta',d.pasta);if('capas'in d){avisar('Buscando capas');const n=await api('capas','');await carregar();return avisar(n?(n===1?'1 capa adicionada':n+' capas adicionadas'):'Nenhuma capa nova encontrada')}if('atualizar'in d){await carregar();return avisar('Lista atualizada')}
  if(d.instalar){await api('instalar',d.instalar);return sondar()}if(d.config)return await api('configurar',d.config);if(d.pagina)return await api('pagina',d.pagina)}catch(e){avisar(e.message)}});
 document.addEventListener('input',e=>{if(e.target.id==='busca'){busca=e.target.value;listar()}});
-function mover(dx,dy){if(V.tela==='ctl'&&dy){$('#tela').scrollBy({top:dy*160});return}const a=document.activeElement,todos=[...document.querySelectorAll('[data-k],#busca')].filter(e=>e.offsetParent&&!e.disabled);if(!todos.includes(a))return focar();
+function mover(dx,dy){if(V.tela==='ctl'&&dy&&!listaSaves){$('#tela').scrollBy({top:dy*160});return}const a=document.activeElement,todos=[...document.querySelectorAll('[data-k],#busca')].filter(e=>(listaSaves?e.closest('#saves'):e.offsetParent)&&!e.disabled);if(!todos.includes(a))return focar();
  const r=a.getBoundingClientRect(),cx=r.x+r.width/2,cy=r.y+r.height/2;let m=null,mv=1e9;
  for(const e of todos){if(e===a)continue;const q=e.getBoundingClientRect(),x=q.x+q.width/2-cx,y=q.y+q.height/2-cy;
   if(dx){if(x*dx<=4||Math.min(q.bottom,r.bottom)-Math.max(q.top,r.top)<=0)continue;const v=Math.abs(x);if(v<mv){mv=v;m=e}}
   else{const beira=dy>0?q.top-r.bottom:r.top-q.bottom;if(beira<-6)continue;const fora=Math.max(0,Math.max(q.left-r.right,r.left-q.right)),v=beira*3+fora*2+Math.abs(x)*.3;if(v<mv){mv=v;m=e}}}
  if(m){m.focus();m.scrollIntoView({block:'nearest'})}}
-const parado=()=>!$('#jogando').hidden;
-function acao(n){if(parado())return;const a=document.activeElement;
+const parado=()=>!$('#jogando').hidden&&!listaSaves;
+function acao(n){if(parado())return;const a=document.activeElement;if(listaSaves){if(n==='ok')a?.click();else if(n==='volta')continuarJogo();return}
  if(n==='ok'){if(a&&a.click&&a!==document.body)a.click();else focar()}else if(n==='volta')voltar();
  else if(n==='fav'){if(a?.dataset?.jogar)favoritar(a.dataset.jogar)}else if(n==='busca'){const b=$('#busca');if(b)b.focus()}}
 // --- adicionar jogos ---
@@ -228,6 +253,7 @@ function lerControle(){const agora=performance.now();
 let sond=false;
 async function sondar(){if(sond)return;sond=true;try{const s=await api('situacao'),emuAntes=inst?.emu,ativaAntes=inst&&inst.ativa;inst=s.instalacao.emu?s.instalacao:null;
   const d=$('#jogando');if(s.rodando&&d.hidden)mostrarJogando(s.rodando);else if(!s.rodando&&!d.hidden){d.hidden=true;await carregar()}
+  if(s.saves&&!listaSaves&&s.rodando)await abrirSaves(s.rodando);else if(!s.rodando&&listaSaves)fecharSaves();
   if(s.erro)avisar(s.erro);
   if(s.capas!==capasVer){capasVer=s.capas;E=await api('estado');if(['emp','fav'].includes(V.tela)){const k=document.activeElement?.dataset?.k;listar();if(k)document.querySelector(`[data-k="${CSS.escape(k)}"]`)?.focus({preventScroll:true})}}
   const im=s.importacao;if(im.versao!==imp.versao&&!envio){const pri=imp.versao<0,novos=im.itens.some(x=>!imp.itens.some(y=>y.nome===x.nome&&y.estado===x.estado&&y.jogo===x.jogo))||imp.ocupado&&!im.ocupado;imp=im;imp.itens=im.itens||[];
@@ -238,6 +264,6 @@ async function sondar(){if(sond)return;sond=true;try{const s=await api('situacao
    else if(V.tela==='add')desenhar()}
   const be=$('[data-k="b-emus"]');if(be)be.textContent=rotuloEmus();
   if(inst&&!inst.ativa&&(ativaAntes||emuAntes!==inst.emu)){await carregar();if(!inst.erro)avisar('Emulador instalado')}else if(inst&&inst.ativa&&V.tela==='emus'){const k=document.activeElement?.dataset?.k;telaEmus($('#topo'),$('#tela'));if(k)focar(k)}}catch{}sond=false}
-setInterval(sondar,900);document.addEventListener('contextmenu',e=>e.preventDefault());
+setInterval(sondar,900);setInterval(()=>{if(!$('#jogando').hidden&&!listaSaves)sondar()},200);addEventListener('focus',sondar);document.addEventListener('contextmenu',e=>e.preventDefault());
 carregar().then(()=>{focar('e-fav');lerControle()});
 </script></body></html>

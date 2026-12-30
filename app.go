@@ -41,6 +41,10 @@ type App struct {
 	capasMu       sync.Mutex
 	capasTentadas map[string]bool
 	capasVer      int        // protegido por mu
+	painelVp      *[4]int    // idem
+	painelPronto  bool       // idem
+	verSaves      bool       // idem: o jogador pediu a lista de saves
+	partida       *partida   // idem
 	impMu         sync.Mutex // uma importação por vez
 	impSeq        int
 	pendentes     map[string]*sessao
@@ -146,6 +150,7 @@ func (a *App) estado() Estado {
 		if n := logos[chave(s.ID)]; n != "" {
 			s.Logo = url("logos", n)
 		}
+		s.Controle = controle(s.ID)
 		e.Sistemas = append(e.Sistemas, s)
 		capas := indiceImagens(filepath.Join(a.base, "imagens", "capas", s.ID))
 		for _, j := range varrer(filepath.Join(a.base, "jogos"), s) {
@@ -222,23 +227,24 @@ func (a *App) jogar(id string) error {
 		a.salvar()
 		return nil
 	}
-	c, err := a.comando(s, j.caminho)
+	c, err := a.comando(s, j)
 	if err != nil {
 		return err
 	}
 	a.log("abrindo %v", c.Args)
-	if err := c.Start(); err != nil {
+	pt, err := a.iniciar(c, s, j)
+	if err != nil {
 		return fmt.Errorf("O emulador não abriu: %v", err)
 	}
-	a.rodando, a.erro = id, ""
+	a.rodando, a.erro, a.partida, a.verSaves = id, "", pt, false
 	inicio := time.Now()
 	a.dados.Ultima[id] = inicio.Unix()
 	a.salvar()
 	go func() {
-		err := c.Wait()
+		err := pt.esperar()
 		durou := time.Since(inicio)
 		a.mu.Lock()
-		a.rodando = ""
+		a.rodando, a.partida, a.verSaves = "", nil, false
 		a.dados.Segundos[id] += int64(durou.Seconds())
 		if err != nil && durou < 8*time.Second {
 			a.erro = "O emulador fechou logo ao abrir. Confira se o jogo está completo e se a BIOS está na pasta."
@@ -271,10 +277,45 @@ func (a *App) rotas() http.Handler {
 		json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<16)).Decode(&v)
 		return v.ID
 	}
+	m.HandleFunc("GET /painel.js", func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = "/web/painel.js"
+		web.ServeHTTP(w, r)
+	})
+	m.HandleFunc("GET /api/saves", func(w http.ResponseWriter, r *http.Request) { resp(w, a.saves()) })
+	m.HandleFunc("GET /api/miniatura", func(w http.ResponseWriter, r *http.Request) {
+		if arq := a.arquivoSave(r.URL.Query().Get("n")); arq != "" {
+			http.ServeFile(w, r, arq+".png")
+			return
+		}
+		http.NotFound(w, r)
+	})
+	m.HandleFunc("POST /api/carregar", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.carregarSave(corpo(r)); err != nil {
+			falha(w, err)
+			return
+		}
+		resp(w, true)
+	})
+	m.HandleFunc("POST /api/continuar", func(w http.ResponseWriter, r *http.Request) { a.continuar(); resp(w, true) })
+	m.HandleFunc("POST /api/apagarsave", func(w http.ResponseWriter, r *http.Request) {
+		if arq := a.arquivoSave(corpo(r)); arq != "" {
+			os.Remove(arq)
+			os.Remove(arq + ".png")
+		}
+		resp(w, a.saves())
+	})
+	m.HandleFunc("POST /api/painel", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.gravarPainel(r); err != nil {
+			a.log("painel: %v", err)
+			falha(w, err)
+			return
+		}
+		resp(w, true)
+	})
 	m.HandleFunc("GET /api/estado", func(w http.ResponseWriter, r *http.Request) { resp(w, a.estado()) })
 	m.HandleFunc("GET /api/situacao", func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
-		v := map[string]any{"rodando": a.rodando, "erro": a.erro, "capas": a.capasVer}
+		v := map[string]any{"rodando": a.rodando, "erro": a.erro, "capas": a.capasVer, "saves": a.verSaves}
 		a.erro = ""
 		a.mu.Unlock()
 		a.inst.Lock()

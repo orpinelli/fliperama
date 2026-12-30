@@ -25,6 +25,7 @@ type Sistema struct {
 	Emulador string   `json:"emulador"`
 	Nucleo   string   `json:"nucleo"`
 	Logo     string   `json:"logo"`
+	Controle Controle `json:"controle"`
 }
 
 type Catalogo struct {
