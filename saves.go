@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
-	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -21,9 +20,8 @@ import (
 type partida struct {
 	mu       sync.Mutex
 	c        *exec.Cmd
-	entrada  io.WriteCloser
+	canal    *net.UDPConn // ordens ao RetroArch
 	resposta chan string
-	prova    atomic.Int64 // até este instante, uma captura confirma uma ordem, e não pede a lista
 	reabrir  *exec.Cmd
 	fim      chan struct{}
 	retro    bool
@@ -33,39 +31,43 @@ type partida struct {
 }
 
 func (p *partida) abrirProcesso(c *exec.Cmd) error {
-	var saida io.ReadCloser
-	if p.retro {
-		var err error
-		if p.entrada, err = c.StdinPipe(); err != nil {
-			return err
-		}
-		if saida, err = c.StdoutPipe(); err != nil {
-			return err
-		}
-	}
 	if err := c.Start(); err != nil {
 		return err
 	}
 	p.c = c
-	if saida != nil {
-		go func() {
-			// a confirmação do RetroArch chega sem quebra de linha
-			buf := make([]byte, 32<<10)
-			for {
-				n, err := saida.Read(buf)
-				if bytes.Contains(buf[:n], []byte("LOAD_STATE_SLOT")) {
-					select {
-					case p.resposta <- "ok":
-					default:
-					}
-				}
-				if err != nil {
-					return
-				}
-			}
-		}()
-	}
 	return nil
+}
+
+// portaLivre escolhe uma porta para as ordens ao RetroArch. A versão oficial dele para Windows
+// não lê ordens pela entrada padrão, só pela rede; aqui, a conversa fica dentro do computador.
+func portaLivre() int {
+	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		return 55355 // a de fábrica
+	}
+	defer c.Close()
+	return c.LocalAddr().(*net.UDPAddr).Port
+}
+
+// ouvir recebe as confirmações do RetroArch até a partida acabar.
+func (p *partida) ouvir() {
+	buf := make([]byte, 4096)
+	for {
+		n, err := p.canal.Read(buf)
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
+		if err != nil { // o emulador ainda não abriu a porta, ou já fechou
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		if bytes.HasPrefix(buf[:n], []byte("LOAD_STATE_SLOT")) {
+			select {
+			case p.resposta <- "ok":
+			default:
+			}
+		}
+	}
 }
 
 func (a *App) dirPedido() string { return filepath.Join(a.dirPainel(), "pedido") }
@@ -75,10 +77,20 @@ func (a *App) iniciar(c *exec.Cmd, s Sistema, j Jogo) (*partida, error) {
 	p := &partida{retro: s.Emulador == "retroarch", sis: j.Sistema, conteudo: strings.TrimSuffix(arq, filepath.Ext(arq)),
 		resposta: make(chan string, 1), fim: make(chan struct{})}
 	limparPasta(a.dirPedido())
+	if p.retro {
+		var err error
+		if p.canal, err = net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: a.porta}); err != nil {
+			return nil, err
+		}
+	}
 	if err := p.abrirProcesso(c); err != nil {
+		if p.canal != nil {
+			p.canal.Close()
+		}
 		return nil, err
 	}
 	if p.retro {
+		go p.ouvir()
 		go a.vigiarPedidos(p)
 	}
 	return p, nil
@@ -86,7 +98,12 @@ func (a *App) iniciar(c *exec.Cmd, s Sistema, j Jogo) (*partida, error) {
 
 // esperar volta quando o jogo termina de verdade, e não quando é só reaberto em um save.
 func (p *partida) esperar() error {
-	defer close(p.fim)
+	defer func() {
+		close(p.fim)
+		if p.canal != nil {
+			p.canal.Close()
+		}
+	}()
 	for {
 		p.mu.Lock()
 		c := p.c
@@ -126,14 +143,6 @@ func (a *App) vigiarPedidos(p *partida) {
 		if its, _ := os.ReadDir(a.dirPedido()); len(its) > 0 {
 			time.Sleep(60 * time.Millisecond)
 			limparPasta(a.dirPedido())
-			if time.Now().UnixMilli() < p.prova.Swap(0) {
-				select {
-				case p.resposta <- "ok":
-				default:
-				}
-				a.log("ordem confirmada pela captura")
-				continue
-			}
 			a.mu.Lock()
 			a.pedidos++
 			a.verSaves = a.pedidos // cada pedido abre a lista de novo, mesmo que ela pareça aberta
@@ -154,9 +163,10 @@ func (p *partida) pid() int {
 }
 
 func (p *partida) ordem(s string) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	_, err := io.WriteString(p.entrada, s+"\n")
+	if p.canal == nil {
+		return errors.New("este emulador não recebe ordens")
+	}
+	_, err := p.canal.Write([]byte(s))
 	return err
 }
 
@@ -289,30 +299,20 @@ func (a *App) carregarSave(n string) error {
 	default:
 	}
 	a.continuar()
-	// no Windows, a resposta escrita do RetroArch nem sempre chega; a captura pedida em seguida
-	// prova que ele recebeu e cumpriu as ordens
-	p.prova.Store(time.Now().Add(2500 * time.Millisecond).UnixMilli())
-	err := p.ordem("LOAD_STATE_SLOT " + n)
-	time.AfterFunc(300*time.Millisecond, func() { // em outro quadro, para não se perder na carga
-		if p.prova.Load() != 0 {
-			p.ordem("SCREENSHOT")
-		}
-	})
+	inicio, err := time.Now(), p.ordem("LOAD_STATE_SLOT "+n)
 	if err == nil {
 		select {
 		case <-p.resposta:
-			p.prova.Store(0)
-			a.log("carregou o save %s", n)
+			a.log("carregou o save %s em %d ms", n, time.Since(inicio).Milliseconds())
 			if i, e := os.Stat(a.arquivoSave(n)); e == nil {
 				p.ordem("SHOW_MSG De volta ao save de " + i.ModTime().Format("02/01/2006 às 15:04"))
 			}
 			return nil
 		case <-p.fim:
 			return nil
-		case <-time.After(2500 * time.Millisecond):
+		case <-time.After(4 * time.Second):
 		}
 	}
-	p.prova.Store(0)
 	// sem resposta: fecha e abre de novo já nesse save
 	a.log("o emulador não respondeu; reabrindo no save %s (%v)", n, err)
 	p.mu.Lock()

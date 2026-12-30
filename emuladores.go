@@ -450,8 +450,9 @@ func (a *App) configRetroarch(s Sistema) (string, error) {
 	if s.ID == "wii" {
 		linhas = append(linhas, `input_libretro_device_p1 = "769"`) // Wii Remote com Nunchuk
 	}
+	a.porta = portaLivre()
 	// cada "Salvar" cria um save novo; a lista abre quando o RetroArch grava uma captura em "pedido"
-	linhas = append(linhas, `savestate_auto_index = "true"`, `savestate_max_keep = "0"`, `stdin_cmd_enable = "true"`, `pause_nonactive = "true"`,
+	linhas = append(linhas, `savestate_auto_index = "true"`, `savestate_max_keep = "0"`, `network_cmd_enable = "true"`, fmt.Sprintf(`network_cmd_port = "%d"`, a.porta), `pause_nonactive = "true"`,
 		`screenshot_directory = "`+p("emuladores", "painel", "pedido")+`"`, `screenshots_in_content_dir = "false"`, `sort_screenshots_by_content_enable = "false"`,
 		`video_gpu_screenshot = "false"`, `notification_show_save_state = "false"`, `notification_show_screenshot = "false"`, `notification_show_screenshot_flash = "0"`)
 	if s.ID == "nds" { // o núcleo próprio já entrega o som no tempo certo ao acelerar

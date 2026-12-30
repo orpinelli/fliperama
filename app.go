@@ -50,6 +50,7 @@ type App struct {
 	aviso         medidasAviso // idem
 	verSaves      int          // idem: número do último pedido da lista de saves; 0 quando fechada
 	pedidos       int          // idem
+	porta         int          // idem: porta das ordens ao RetroArch
 	usandoNucleo  string       // idem: versão do núcleo próprio em uso
 	pad           string       // idem: controle conectado
 	partida       *partida     // idem
