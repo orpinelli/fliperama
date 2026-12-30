@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Nenhuma tecla pode acionar duas coisas no mesmo videogame, nem coincidir com um atalho.
@@ -15,7 +19,7 @@ func TestTeclasSemRepeticao(t *testing.T) {
 	}
 	for _, sis := range []string{"ps1", "ps2", "psp", "vita", "nes", "snes", "n64", "gc", "wii", "wiiu", "gb", "gbc", "gba", "nds", "3ds", "md", "sms", "saturn", "xbox", "pce", "ws"} {
 		dono := map[string]string{}
-		for _, l := range teclasRetroarch(sis) {
+		for _, l := range teclasRetroarch(controle(sis), atalhosFabrica) {
 			k, v, _ := strings.Cut(l, " = ")
 			v = strings.Trim(v, `"`)
 			if v == "nul" {
@@ -75,5 +79,74 @@ func TestOpcoesDS(t *testing.T) {
 	b, _ := os.ReadFile(arq)
 	if s := string(b); strings.Contains(s, "top-bottom") || !strings.Contains(s, "largescreen-top") || !strings.Contains(s, "melonds_touch_mode = \"auto\"") {
 		t.Fatal(s)
+	}
+}
+
+func TestMudarTecla(t *testing.T) {
+	a, err := novoApp(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.logf.Close()
+	tecla := func(sis, bot string) (r string) {
+		c := a.controleDe(sis)
+		c.cada(func(b string, t *string) {
+			if b == bot {
+				r = *t
+			}
+		})
+		return
+	}
+	if err := a.mudarTecla("nds", "a", "k"); err != nil || tecla("nds", "a") != "k" || tecla("snes", "a") != "a" {
+		t.Fatal("não mudou só no DS", err)
+	}
+	if err := a.mudarTecla("nds", "a", "b"); err != nil || tecla("nds", "a") != "b" || tecla("nds", "b") != "k" {
+		t.Fatal("não trocou entre si", err)
+	}
+	if err := a.mudarTecla("nds", "up", "num8"); err != nil || tecla("nds", "up") != "num8" {
+		t.Fatal("direcional", err)
+	}
+	for _, x := range [][3]string{{"nds", "a", "f2"}, {"nds", "zzz", "q"}, {"nds", "a", "\"\nx = 1"}, {"atalhos", "save_state", "a"}, {"atalhos", "nada", "f7"}, {"ps2", "a", "q"}} {
+		if a.mudarTecla(x[0], x[1], x[2]) == nil {
+			t.Errorf("aceitou %v", x)
+		}
+	}
+	if err := a.mudarTecla("atalhos", "save_state", "f4"); err != nil || a.atalhos()["screenshot"] != "f2" {
+		t.Fatal("atalhos não trocaram", err)
+	}
+	b, _ := novoApp(a.base)
+	defer b.logf.Close()
+	if b.controleDe("nds").Teclas[1].Tecla != "b" || !b.controleDe("nds").Mudadas {
+		t.Fatal("não guardou")
+	}
+	if a.restaurarTeclas("nds") != nil || a.controleDe("nds").Mudadas {
+		t.Fatal("não restaurou")
+	}
+}
+
+// A imagem do save às vezes ainda está sendo gravada quando o aviso é montado.
+func TestCartaoEsperaImagem(t *testing.T) {
+	a := &App{base: t.TempDir(), aviso: medidasAviso{PX: 2, PY: 2, PW: 40, PH: 20, TX: 50, TY: 5, CW: 4, CH: 8, Letras: "0123456789/: "}}
+	d := filepath.Join(a.base, "saves", "nds", "estados")
+	os.MkdirAll(d, 0o755)
+	os.MkdirAll(a.dirPainel(), 0o755)
+	gravar := func(arq string, w, h int) []byte {
+		var b bytes.Buffer
+		png.Encode(&b, image.NewRGBA(image.Rect(0, 0, w, h)))
+		os.WriteFile(arq, b.Bytes(), 0o644)
+		return b.Bytes()
+	}
+	gravar(filepath.Join(a.dirPainel(), "avisofundo.png"), 160, 30)
+	gravar(filepath.Join(a.dirPainel(), "avisoletras.png"), 52, 8)
+	p := &partida{sis: "nds", conteudo: "J"}
+	foto := filepath.Join(d, "J.state1.png")
+	inteira := gravar(foto, 768, 384)
+	os.WriteFile(foto, inteira[:len(inteira)/2], 0o644)
+	if _, err := a.cartaoSalvo(foto, time.Now()); err == nil {
+		t.Fatal("deveria recusar a imagem pela metade")
+	}
+	go func() { time.Sleep(250 * time.Millisecond); os.WriteFile(foto, inteira, 0o644) }()
+	if _, err := a.cartaoComEspera(p, Save{N: 1}, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 }

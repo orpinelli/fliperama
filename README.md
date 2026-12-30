@@ -19,6 +19,7 @@ você possui.
   na tela mudam conforme o que estiver em uso.
 - Mostra ao lado do jogo as teclas de cada videogame e botões de salvar, volume e menu. Sempre que
   possível, a tecla é a própria letra do botão.
+- Permite trocar as teclas de cada videogame e os atalhos, na tela Controles.
 - Salva em qualquer momento, quantas vezes você quiser, e volta a qualquer ponto por uma lista com
   imagem, data e hora (exceto PS2 e PS3, que usam os próprios emuladores, e Wii U e PS Vita).
 - No Nintendo DS, mostra a tela principal grande e a de toque ao lado.

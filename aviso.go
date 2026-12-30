@@ -72,11 +72,21 @@ func (a *App) cartaoSalvo(miniatura string, quando time.Time) (*image.RGBA, erro
 	return c, nil
 }
 
+// cartaoComEspera tenta de novo enquanto o RetroArch ainda grava a imagem do save.
+func (a *App) cartaoComEspera(p *partida, s Save, quando time.Time) (*image.RGBA, error) {
+	c, err := a.cartaoSalvo(a.caminhoSave(p, s.N)+".png", quando)
+	for i := 0; i < 20 && err != nil; i++ {
+		time.Sleep(100 * time.Millisecond)
+		c, err = a.cartaoSalvo(a.caminhoSave(p, s.N)+".png", quando)
+	}
+	return c, err
+}
+
 // avisar mostra o cartão por cima do jogo, sem tirar o foco dele. Se não for possível, usa uma
 // mensagem de texto do próprio RetroArch.
 func (a *App) avisar(p *partida, s Save) {
 	quando := time.UnixMilli(s.Quando)
-	c, err := a.cartaoSalvo(a.caminhoSave(p, s.N)+".png", quando)
+	c, err := a.cartaoComEspera(p, s, quando)
 	if err == nil {
 		err = mostrarAviso(c, p.pid(), 4*time.Second)
 	}

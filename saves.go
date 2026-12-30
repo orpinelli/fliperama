@@ -125,13 +125,11 @@ func (a *App) vigiarPedidos(p *partida) {
 			time.Sleep(60 * time.Millisecond)
 			limparPasta(a.dirPedido())
 			a.mu.Lock()
-			ja := a.verSaves
-			a.verSaves = true
+			a.pedidos++
+			a.verSaves = a.pedidos // cada pedido abre a lista de novo, mesmo que ela pareça aberta
 			a.mu.Unlock()
-			if !ja {
-				a.log("saves: lista pedida")
-				go trazerFliperama(a, p.pid())
-			}
+			a.log("saves: lista pedida")
+			go trazerFliperama(a, p.pid())
 		}
 		if s, ok := p.saveNovo(a.saves()); ok {
 			go a.avisar(p, s)
@@ -227,12 +225,48 @@ func (a *App) caminhoSave(p *partida, n int) string {
 
 func (a *App) continuar() {
 	a.mu.Lock()
-	a.verSaves = false
+	a.verSaves = 0
 	p := a.partida
 	a.mu.Unlock()
 	if p != nil {
 		trazerJogo(a, p.pid())
 	}
+}
+
+// fecharJanela decide o que fazer quando o usuário fecha a janela do Fliperama. Com um jogo
+// aberto, ela só volta para o jogo: sem o Fliperama, os botões ao lado dele parariam.
+func (a *App) fecharJanela() bool {
+	if p := a.partidaAtual(); p == nil {
+		return true
+	}
+	a.log("janela fechada com jogo aberto: de volta ao jogo")
+	atualizarTela()
+	go a.continuar()
+	return false
+}
+
+// sairDoJogo pede ao emulador que feche; se ele não atender, encerra.
+func (a *App) sairDoJogo() {
+	p := a.partidaAtual()
+	if p == nil {
+		return
+	}
+	a.mu.Lock()
+	a.verSaves = 0
+	a.mu.Unlock()
+	if p.retro {
+		p.ordem("QUIT")
+	}
+	go func() {
+		select {
+		case <-p.fim:
+		case <-time.After(5 * time.Second):
+			a.log("o emulador não fechou; encerrando")
+			p.mu.Lock()
+			p.c.Process.Kill()
+			p.mu.Unlock()
+		}
+	}()
 }
 
 func (a *App) carregarSave(n string) error {

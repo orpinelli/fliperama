@@ -67,7 +67,7 @@ func assumir(base string) bool {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	aviso("Feche a janela antiga do Fliperama e abra de novo.")
+	aviso("O Fliperama anterior ainda está aberto. Se houver um jogo em uso, saia dele, feche a janela do Fliperama e abra de novo.")
 	return false
 }
 
@@ -163,6 +163,34 @@ func janelaDoJogo(pid int) uintptr {
 	return jogoHwnd
 }
 
+// voltarAoFliperama mostra a janela quando o jogo termina.
+func voltarAoFliperama() {
+	if hwndFliperama == 0 {
+		return
+	}
+	atualizarTela()
+	chamar("SetWindowPos", hwndFliperama, ^uintptr(1), 0, 0, 0, 0, swpSoOrdem|swpNaoAtivar)
+	ativar(hwndFliperama)
+}
+
+var (
+	procOriginal uintptr
+	podeFechar   func() bool
+	procFechar   = windows.NewCallback(func(h, msg, wp, lp uintptr) uintptr {
+		if msg == 0x0010 && !podeFechar() { // WM_CLOSE
+			return 0
+		}
+		return chamar("CallWindowProcW", procOriginal, h, msg, wp, lp)
+	})
+)
+
+// vigiarFechar passa a consultar f antes de a janela fechar. Chamada na linha da própria janela.
+func vigiarFechar(h uintptr, f func() bool) {
+	podeFechar = f
+	const gwlpWndProc = ^uintptr(3) // -4
+	procOriginal = chamar("SetWindowLongPtrW", h, gwlpWndProc, procFechar)
+}
+
 // atualizarTela faz a tela conferir a situação na hora, mesmo coberta pelo jogo.
 var atualizarTela = func() {}
 
@@ -188,6 +216,7 @@ func janela(a *App, url string) {
 	a.log("janela aberta")
 	defer w.Destroy()
 	hwndFliperama = uintptr(w.Window())
+	vigiarFechar(hwndFliperama, a.fecharJanela)
 	atualizarTela = func() { w.Dispatch(func() { w.Eval("sondar()") }) }
 	w.Navigate(url)
 	w.Run()

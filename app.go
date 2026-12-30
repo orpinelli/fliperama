@@ -23,6 +23,8 @@ type Dados struct {
 	Favoritos map[string]bool  `json:"favoritos"`
 	Ultima    map[string]int64 `json:"ultima"`
 	Segundos  map[string]int64 `json:"segundos"`
+	// teclas escolhidas pelo usuário: videogame (ou "atalhos"), botão, tecla
+	Teclas map[string]map[string]string `json:"teclas,omitempty"`
 }
 
 type App struct {
@@ -44,7 +46,9 @@ type App struct {
 	painelVp      *[4]int      // idem
 	painelPronto  bool         // idem
 	aviso         medidasAviso // idem
-	verSaves      bool         // idem: o jogador pediu a lista de saves
+	verSaves      int          // idem: número do último pedido da lista de saves; 0 quando fechada
+	pedidos       int          // idem
+	pad           string       // idem: controle conectado
 	partida       *partida     // idem
 	impMu         sync.Mutex   // uma importação por vez
 	impSeq        int
@@ -121,19 +125,20 @@ func (a *App) sistema(id string) (Sistema, bool) {
 }
 
 type Estado struct {
-	Empresas   []Empresa  `json:"empresas"`
-	Sistemas   []Sistema  `json:"sistemas"`
-	Jogos      []Jogo     `json:"jogos"`
-	Emuladores []Emulador `json:"emuladores"`
-	Base       string     `json:"base"`
-	Rodando    string     `json:"rodando"`
-	Erro       string     `json:"erro"`
+	Empresas   []Empresa         `json:"empresas"`
+	Sistemas   []Sistema         `json:"sistemas"`
+	Jogos      []Jogo            `json:"jogos"`
+	Emuladores []Emulador        `json:"emuladores"`
+	Base       string            `json:"base"`
+	Rodando    string            `json:"rodando"`
+	Atalhos    map[string]string `json:"atalhos"`
+	Erro       string            `json:"erro"`
 }
 
 func (a *App) estado() Estado {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	e := Estado{Base: a.base, Rodando: a.rodando, Jogos: []Jogo{}}
+	e := Estado{Base: a.base, Atalhos: a.atalhos(), Rodando: a.rodando, Jogos: []Jogo{}}
 	logos := indiceImagens(filepath.Join(a.base, "imagens", "logos"))
 	url := func(p, n string) string { return "img/" + p + "/" + escapar(n) }
 	for _, x := range a.cat.Empresas {
@@ -151,7 +156,7 @@ func (a *App) estado() Estado {
 		if n := logos[chave(s.ID)]; n != "" {
 			s.Logo = url("logos", n)
 		}
-		s.Controle = controle(s.ID)
+		s.Controle = a.controleDe(s.ID)
 		e.Sistemas = append(e.Sistemas, s)
 		capas := indiceImagens(filepath.Join(a.base, "imagens", "capas", s.ID))
 		for _, j := range varrer(filepath.Join(a.base, "jogos"), s) {
@@ -237,7 +242,7 @@ func (a *App) jogar(id string) error {
 	if err != nil {
 		return fmt.Errorf("O emulador não abriu: %v", err)
 	}
-	a.rodando, a.erro, a.partida, a.verSaves = id, "", pt, false
+	a.rodando, a.erro, a.partida, a.verSaves = id, "", pt, 0
 	inicio := time.Now()
 	a.dados.Ultima[id] = inicio.Unix()
 	a.salvar()
@@ -245,7 +250,7 @@ func (a *App) jogar(id string) error {
 		err := pt.esperar()
 		durou := time.Since(inicio)
 		a.mu.Lock()
-		a.rodando, a.partida, a.verSaves = "", nil, false
+		a.rodando, a.partida, a.verSaves = "", nil, 0
 		a.dados.Segundos[id] += int64(durou.Seconds())
 		if err != nil && durou < 8*time.Second {
 			a.erro = "O emulador fechou logo ao abrir. Confira se o jogo está completo e se a BIOS está na pasta."
@@ -253,6 +258,7 @@ func (a *App) jogar(id string) error {
 		a.salvar()
 		a.mu.Unlock()
 		a.log("fechou %s após %s: %v", id, durou.Round(time.Second), err)
+		voltarAoFliperama()
 	}()
 	return nil
 }
@@ -297,6 +303,23 @@ func (a *App) rotas() http.Handler {
 		}
 		resp(w, true)
 	})
+	m.HandleFunc("POST /api/sair", func(w http.ResponseWriter, r *http.Request) { a.sairDoJogo(); resp(w, true) })
+	m.HandleFunc("POST /api/tecla", func(w http.ResponseWriter, r *http.Request) {
+		var v struct{ Sis, Bot, Tecla string }
+		json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<12)).Decode(&v)
+		err := error(nil)
+		if v.Tecla == "" {
+			err = a.restaurarTeclas(v.Sis)
+		} else {
+			err = a.mudarTecla(v.Sis, v.Bot, v.Tecla)
+		}
+		if err != nil {
+			falha(w, err)
+			return
+		}
+		resp(w, true)
+	})
+	m.HandleFunc("POST /api/bluetooth", func(w http.ResponseWriter, r *http.Request) { abrir("ms-settings:bluetooth"); resp(w, true) })
 	m.HandleFunc("POST /api/continuar", func(w http.ResponseWriter, r *http.Request) { a.continuar(); resp(w, true) })
 	m.HandleFunc("POST /api/apagarsave", func(w http.ResponseWriter, r *http.Request) {
 		if arq := a.arquivoSave(corpo(r)); arq != "" {

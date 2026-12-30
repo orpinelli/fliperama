@@ -68,6 +68,8 @@ body.controle,body.controle *{cursor:none!important}
 /* controles */
 .ctl{max-width:980px;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:22px 40px}.ctl h2{font-size:21px;margin-bottom:8px}
 .ctl dl{display:grid;grid-template-columns:1fr auto;gap:0 14px}.ctl dt,.ctl dd{padding:8px 0;border-bottom:1px solid var(--linha);min-height:44px;display:flex;align-items:center;gap:6px}.ctl dt{color:var(--suave)}.ctl dd{justify-content:flex-end}
+button.tecla{cursor:pointer;background:var(--painel);min-width:34px;text-align:center;padding:3px 10px;font-size:14px}button.tecla:hover{border-color:var(--foco);color:var(--foco)}button.tecla.on{background:var(--foco);border-color:var(--foco);color:#231a08}
+.blue p,.blue ol{color:var(--suave);margin-bottom:12px}.blue ol{padding-left:20px}.blue li{margin:7px 0}.blue b{color:var(--texto)}
 .modo{color:var(--suave);margin-bottom:20px;max-width:70ch}
 .pastas{margin-top:26px;max-width:880px}.pastas h2{font-size:21px;margin-bottom:10px}.pastas .linha{display:flex;gap:9px;flex-wrap:wrap}
 footer{display:flex;gap:24px;padding:12px 40px;border-top:1px solid var(--linha);color:var(--suave);font-size:15px;align-items:center;min-height:50px}
@@ -91,7 +93,7 @@ footer span{display:flex;align-items:center;gap:8px}
 </style></head><body>
 <header id="topo"></header><main id="tela"></main><footer id="legenda"></footer>
 <div id="aviso" role="status" hidden></div>
-<div id="jogando" hidden><h2></h2><p id="sair"></p></div><div id="saves" role="dialog" aria-label="Meus saves" hidden></div><div id="cobre" hidden>Solte aqui para adicionar</div><input type="file" id="arqs" multiple hidden><input type="file" id="pasta" webkitdirectory hidden>
+<div id="jogando" hidden><h2></h2><p id="sair"></p><p style="margin-top:14px"><button class="acao forte" data-continuar>Voltar ao jogo</button> <button class="acao" data-sair>Fechar o jogo</button></p></div><div id="saves" role="dialog" aria-label="Meus saves" hidden></div><div id="cobre" hidden>Solte aqui para adicionar</div><input type="file" id="arqs" multiple hidden><input type="file" id="pasta" webkitdirectory hidden>
 <script src="painel.js"></script>
 <script>
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -154,20 +156,38 @@ function telaAdd(h,t){
 }
 const te=k=>k.split(' ').map(x=>`<i class="tecla" style="font-style:normal">${x}</i>`).join(''),bo=k=>k.split(' ').map(x=>S[x]?`<i class="bt">${S[x]}</i>`:`<i class="tecla" style="font-style:normal">${x}</i>`).join('');
 const nomeSel=()=>ps5?'Create':'Select',nomeSta=()=>ps5?'Options':'Start';
-// mesma tabela que configura o emulador, vinda do servidor
-function botoesDe(s){const c=s.controle,G=ps5?{x:'t',a:'o',b:'x',y:'q',l:'L1',r:'R1',l2:'L2',r2:'R2',l3:'L3',r3:'R3'}:{x:'Y',a:'B',b:'A',y:'X',l:'LB',r:'RB',l2:'LT',r2:'RT',l3:'L3',r3:'R3'},D={setas:'↑ ← ↓ →',ijkl:'I J K L',tfgh:'T F G H'};
- return[['Direcional',D[c.dir],'↑ ← ↓ →'],...(c.esq?[['Analógico',D[c.esq],'Esquerdo'],['Analógico direito',D[c.dire],'Direito']]:[]),
-  ...['a','b','x','y','l','r','l2','r2','l3','r3','start','select'].map(b=>c.teclas.find(t=>t.b===b)).filter(Boolean).map(t=>[esc(t.n),NOME_TECLA[t.t]||t.t.toUpperCase(),t.b==='start'?nomeSta():t.b==='select'?nomeSel():G[t.b]]),
-  ...(['nds','3ds','wiiu'].includes(s.id)?[['Tela de toque','Mouse','Mouse']]:[])]}
+// --- controles: ver e trocar as teclas ---
+let ctlSis=null,captura=null;
+const ATALHOS=[['save_state','Salvar'],['screenshot','Meus saves'],['volume_down','Diminuir o volume'],['volume_up','Aumentar o volume'],['audio_mute','Mudo'],['toggle_fast_forward','Acelerar'],['menu_toggle','Menu do emulador'],['exit_emulator','Fechar o jogo']];
+const BOTDIR=[['up','l_y_minus','r_y_minus'],['left','l_x_minus','r_x_minus'],['down','l_y_plus','r_y_plus'],['right','l_x_plus','r_x_plus']];
+// posição física da tecla -> nome dela no RetroArch
+const CODIGO={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Enter:'enter',NumpadEnter:'kp_enter',Space:'space',Backspace:'backspace',Tab:'tab',ShiftLeft:'shift',ShiftRight:'rshift',ControlLeft:'ctrl',ControlRight:'rctrl',Insert:'insert',Delete:'del',Home:'home',End:'end',PageUp:'pageup',PageDown:'pagedown',Comma:'comma',Period:'period',NumpadAdd:'add',NumpadSubtract:'subtract',NumpadMultiply:'multiply',NumpadDivide:'divide'};
+const nomeRA=c=>CODIGO[c]||(/^Key[A-Z]$/.test(c)?c[3].toLowerCase():/^Digit\d$/.test(c)?'num'+c[5]:/^Numpad\d$/.test(c)?'keypad'+c[6]:/^F([1-9]|1[0-2])$/.test(c)?c.toLowerCase():'');
+const tipoControle=()=>{const g=[...(navigator.getGamepads?navigator.getGamepads():[])].find(Boolean);return!g?'':/054c|dualsense|dualshock|wireless controller/i.test(g.id)&&!/xbox|xinput/i.test(g.id)?'ps':'xbox'};
 function telaCtl(h,t){
  h.innerHTML='<h1>Controles</h1><button class="acao" data-voltar data-k="b-volta">Voltar</button>';
- const bl=(n,l)=>`<section><h2>${n}</h2><dl>${l.map(([a,k,c])=>`<dt>${a}</dt><dd>${controle?bo(c):te(k)}</dd>`).join('')}</dl></section>`,cr=nomeSel(),op=nomeSta();
- t.innerHTML=`<p class="modo">${controle?`Mostrando os botões do controle${ps5?' de PS5':''}. Mexa no mouse ou no teclado para ver as teclas.`:'Mostrando as teclas do teclado. Aperte um botão do controle para ver os botões dele.'} Dentro do jogo, os dois funcionam ao mesmo tempo.</p><div class="ctl">`+
- bl('Durante o jogo',[...(controle?[]:[['Salvar','F2',''],['Meus saves','F4',''],['Volume','F10 F11',''],['Mudo','F9',''],['Acelerar','Espaço','']]),['Menu do emulador','F1','L3 R3'],['Fechar o jogo','Esc',cr+' '+op]])+
- E.sistemas.filter(s=>s.emulador==='retroarch'||s.id==='ps2').map(s=>bl(s.nome,botoesDe(s))).join('')+
- `</div><p class="modo" style="margin-top:22px">${controle?'Salvar e Meus saves ficam nos botões ao lado do jogo, com o mouse, ou no menu do emulador. ':'No PS2, Esc abre o menu com a opção de fechar o jogo. '}No PS3, os botões são definidos dentro do próprio RPCS3, em Configurar.</p>`;
+ const ls=E.sistemas.filter(s=>s.emulador==='retroarch');if(!ls.some(s=>s.id===ctlSis)){const u=[...E.jogos].sort((a,b)=>b.ultima-a.ultima).find(j=>ls.some(s=>s.id===j.sistema));ctlSis=u?u.sistema:ls[0].id}
+ const s=ls.find(s=>s.id===ctlSis),c=s.controle,G=ps5?{x:'t',a:'o',b:'x',y:'q',l:'L1',r:'R1',l2:'L2',r2:'R2',l3:'L3',r3:'R3'}:{x:'Y',a:'B',b:'A',y:'X',l:'LB',r:'RB',l2:'LT',r2:'RT',l3:'L3',r3:'R3'},g=tipoControle();
+ const tk=(sis,bot,tecla)=>{const on=captura&&captura.sis===sis&&captura.bot===bot;return`<button class="tecla troca${on?' on':''}" data-k="t-${sis}-${bot}" data-troca="${sis}:${bot}" title="Trocar esta tecla">${on?'Pressione':esc(nomeTecla(tecla))}</button>`};
+ const lin=(n,k,b)=>`<dt>${n}</dt><dd>${controle?bo(b):k}</dd>`,dir=(n,l,i,b)=>l&&l.length?lin(n,BOTDIR.map((x,k)=>tk(s.id,x[i],l[[0,2,1,3][k]])).join(''),b):'';
+ const PADAT=g==='ps'?{save_state:'Create R1',screenshot:'Create L1',exit_emulator:'Create Options',menu_toggle:'L3 R3'}:{menu_toggle:'L3 R3',exit_emulator:nomeSel()+' '+nomeSta()};
+ t.innerHTML=`<p class="modo">${controle?`Mostrando os botões do controle${ps5?' de PS5':''}. Mexa no mouse ou no teclado para ver e trocar as teclas.`:'Clique em uma tecla e pressione a que você prefere. Esc cancela. A mudança vale na próxima vez que abrir o jogo.'}</p>
+ <div class="filtros">${ls.map(x=>`<button class="acao" data-k="cs-${x.id}" data-ctlsis="${x.id}" aria-pressed="${x.id===s.id}">${esc(x.curto)}</button>`).join('')}</div>
+ <div class="ctl"><section><h2>${esc(s.nome)}</h2><dl>${dir('Direcional',c.dir,0,'↑ ← ↓ →')}${dir('Analógico esquerdo',c.esq,1,'Esquerdo')}${dir('Analógico direito',c.dire,2,'Direito')}${
+  ['a','b','x','y','l','r','l2','r2','l3','r3','start','select'].map(b=>c.teclas.find(t=>t.b===b)).filter(Boolean).map(t=>lin(esc(t.n),tk(s.id,t.b,t.t),t.b==='start'?nomeSta():t.b==='select'?nomeSel():G[t.b])).join('')}${['nds','3ds','wiiu'].includes(s.id)?lin('Tela de toque','<i class="tecla" style="font-style:normal">Mouse</i>','Mouse'):''}</dl>${c.mudadas&&!controle?`<button class="acao" data-k="cr-${s.id}" data-restaurar="${s.id}" style="margin-top:14px">Voltar às teclas originais</button>`:''}</section>
+ <section><h2>Durante qualquer jogo</h2><dl>${ATALHOS.filter(([b])=>!controle||PADAT[b]).map(([b,n])=>lin(n,tk('atalhos',b,E.atalhos[b]),PADAT[b])).join('')}</dl>${controle?'':`<button class="acao" data-k="cr-at" data-restaurar="atalhos" style="margin-top:14px">Voltar aos atalhos originais</button>`}</section>
+ <section class="blue"><h2>Controle sem fio</h2><p>${g?`<b style="color:#7ddc9a">Conectado:</b> ${g==='ps'?'controle de PlayStation':'controle compatível'}.`:'Nenhum controle percebido. Se já conectou, aperte qualquer botão dele.'}</p>
+ <ol><li>Com o controle de PS5 desligado, segure <b>Create</b> e o botão <b>PS</b> juntos, até a luz piscar.</li><li>Abra o Bluetooth do Windows no botão abaixo e escolha <b>Adicionar dispositivo</b>, <b>Bluetooth</b>.</li><li>Clique no controle quando ele aparecer na lista.</li><li>Volte aqui e aperte um botão do controle.</li></ol><button class="acao forte" data-k="b-blue" data-blue>Abrir o Bluetooth do Windows</button></section></div>
+ <p class="modo" style="margin-top:22px">No PS2 e no PS3, os botões são definidos dentro do próprio emulador, em Emuladores e pastas, Configurar.</p>`;
 }
-function textoSair(){$('#sair').innerHTML=controle?`Para sair do jogo, segure <b>${nomeSel()} + ${nomeSta()}</b> no controle.`:'Para sair do jogo, pressione <b>Esc</b>.'}
+const refazCtl=k=>{telaCtl($('#topo'),$('#tela'));if(k)document.querySelector(`[data-k="${CSS.escape(k)}"]`)?.focus({preventScroll:true})};
+async function mandarTecla(sis,bot,tecla){const r=await fetch('api/tecla',{method:'POST',body:JSON.stringify({sis,bot,tecla})}),j=await r.json();if(!r.ok)throw Error(j.erro);E=await api('estado')}
+addEventListener('keydown',async e=>{if(!captura)return;e.preventDefault();e.stopImmediatePropagation();if(e.repeat)return;const c=captura,k=`t-${c.sis}-${c.bot}`;captura=null;
+ if(e.code==='Escape')return refazCtl(k);const n=nomeRA(e.code);
+ try{if(!n)throw Error('Essa tecla não pode ser usada. Escolha outra.');await mandarTecla(c.sis,c.bot,n);avisar('Tecla alterada')}catch(x){avisar(x.message)}refazCtl(k)},true);
+addEventListener('mousedown',e=>{if(captura&&!e.target.closest('[data-troca]')){captura=null;refazCtl()}},true);
+for(const n of['gamepadconnected','gamepaddisconnected'])addEventListener(n,()=>{if(V.tela==='ctl'&&!captura)refazCtl(document.activeElement?.dataset?.k)});
+function textoSair(){$('#sair').innerHTML=controle?`Para sair do jogo, segure <b>${nomeSel()} + ${nomeSta()}</b> no controle.`:'Para sair do jogo, pressione <b>'+esc(nomeTecla(E?.atalhos?.exit_emulator||'escape'))+'</b>.'}
 function modo(c){if(controle===c)return;controle=c;document.body.classList.toggle('controle',c);legenda();textoSair();
  if(V.tela==='ctl')telaCtl($('#topo'),$('#tela'));else if(V.tela==='fav')listar();if(c&&(!document.activeElement||document.activeElement===document.body))focar()}
 const S={x:'<svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8"/></svg>',o:'<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.500"/></svg>',t:'<svg viewBox="0 0 12 12"><path d="M6 1.500l5 8.500H1z"/></svg>',q:'<svg viewBox="0 0 12 12"><path d="M1.700 1.700h8.600v8.600H1.700z"/></svg>'};
@@ -178,15 +198,15 @@ async function favoritar(id){try{const r=await api('favorito',id);const j=E.jogo
  else{document.querySelectorAll(`[data-fav="${CSS.escape(id)}"]`).forEach(b=>b.setAttribute('aria-pressed',r.favorito));if(V.tela==='inicio'){const k=id;desenhar();focar(k)}}}catch(e){avisar(e.message)}}
 // desenha a ajuda que aparece em volta do jogo; se algo falhar, o jogo abre sem ela
 async function prepararPainel(id){try{const j=E.jogos.find(j=>j.id===id),s=j&&sis(j.sistema);if(!s||s.emulador!=='retroarch')return;
- const d=devicePixelRatio||1,p=desenharPainel(s,Math.round(screen.width*d),Math.round(screen.height*d),controle,ps5);
+ const d=devicePixelRatio||1,p=desenharPainel(s,Math.round(screen.width*d),Math.round(screen.height*d),controle,ps5,E.atalhos,tipoControle());
  await fetch('api/painel',{method:'POST',body:JSON.stringify(p)})}catch(e){console.error(e)}}
 async function jogar(id){try{await prepararPainel(id);await api('jogar',id);if(id.startsWith('pc/'))avisar('Abrindo o jogo');else mostrarJogando(id)}catch(e){avisar(e.message)}}
 // --- lista de saves, aberta de dentro do jogo ---
-let listaSaves=null;
+let listaSaves=null,pedidoSaves=0;
 function quandoFoi(ms){const d=new Date(ms),h=new Date(),hora=d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}),dia=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()).getTime(),n=Math.round((dia(h)-dia(d))/864e5);
  return[n===0?'Hoje':n===1?'Ontem':d.toLocaleDateString('pt-BR',{day:'numeric',month:'long',...(d.getFullYear()===h.getFullYear()?{}:{year:'numeric'})}),hora]}
 function pintarSaves(){const d=$('#saves'),j=E.jogos.find(j=>j.id===listaSaves.jogo);
- d.innerHTML=`<div class="cab"><h2>Meus saves${j?` <span style="color:var(--suave);font-size:18px;font-weight:500">${esc(j.nome)}</span>`:''}</h2><button class="acao forte" data-k="s-continuar" data-continuar>Continuar jogando</button></div>`+
+ d.innerHTML=`<div class="cab"><h2>Meus saves${j?` <span style="color:var(--suave);font-size:18px;font-weight:500">${esc(j.nome)}</span>`:''}</h2><button class="acao" data-k="s-sair" data-sair>Fechar o jogo</button><button class="acao forte" data-k="s-continuar" data-continuar>Continuar jogando</button></div>`+
  (listaSaves.l.length?`<div class="lsaves">${listaSaves.l.map((s,i)=>{const[a,b]=quandoFoi(s.quando);return `<div class="sv"><button class="ir" data-k="s-${s.n}" data-carregar="${s.n}">${s.imagem?`<img alt="" src="api/miniatura?n=${s.n}&t=${s.quando}">`:'<i class="semimg">Sem imagem</i>'}<span><b>${a}, ${b}</b><small>${i?'Clique para voltar a este ponto':'Último save'}</small></span></button><button class="fora" data-k="x-${s.n}" data-apagar="${s.n}">Excluir</button></div>`}).join('')}</div>`
  :'<div class="vazio"><h2>Você ainda não salvou</h2><p>Volte ao jogo e clique em Salvar, ou pressione F2. Cada vez que salvar, um novo ponto aparece aqui.</p></div>')}
 async function abrirSaves(id){listaSaves={jogo:id,l:await api('saves')};pintarSaves();$('#saves').hidden=false;(document.querySelector('[data-carregar]')||document.querySelector('[data-continuar]'))?.focus()}
@@ -197,12 +217,14 @@ async function apagarSave(b){if(!b.classList.contains('certeza')){b.classList.ad
  const i=listaSaves.l.findIndex(s=>String(s.n)===b.dataset.apagar);listaSaves.l=await api('apagarsave',b.dataset.apagar);pintarSaves();(document.querySelectorAll('[data-carregar]')[Math.max(0,i-1)]||document.querySelector('[data-continuar]'))?.focus()}
 function mostrarJogando(id){const d=$('#jogando'),j=E.jogos.find(j=>j.id===id);d.querySelector('h2').textContent=j?j.nome:'Jogo aberto';d.hidden=false;textoSair()}
 document.addEventListener('click',async ev=>{const b=ev.target.closest('button');if(!b)return;const d=b.dataset;
- if('carregar'in d)return carregarSave(d.carregar);if('continuar'in d)return continuarJogo();if('apagar'in d)return apagarSave(b);
+ if('troca'in d){const[a,c]=d.troca.split(':');captura={sis:a,bot:c};return refazCtl(d.k)}if('ctlsis'in d){ctlSis=d.ctlsis;return refazCtl(d.k)}if('blue'in d)return api('bluetooth','');
+ if('restaurar'in d)return mandarTecla(d.restaurar,'','').then(()=>avisar('Teclas originais restauradas'),e=>avisar(e.message)).then(()=>refazCtl('cs-'+ctlSis));
+ if('carregar'in d)return carregarSave(d.carregar);if('continuar'in d)return continuarJogo();if('sair'in d){fecharSaves();return api('sair','')}if('apagar'in d)return apagarSave(b);
  try{if(d.fav)return favoritar(d.fav);if(d.jogar)return jogar(d.jogar);if(d.abre)return $('#'+d.abre).click();if(d.escolher){await api('escolher',d.escolher);return sondar()}if('limpar'in d){await api('limpar','');return sondar()}if('cancelar'in d){envio?.x?.abort();if(envio)envio.fim=true;return}if(d.emp)return ir({tela:'emp',id:d.emp});if(d.ir)return ir({tela:d.ir});if('voltar'in d)return voltar();
  if('filtro'in d){filtro=d.filtro;desenhar();focar('f-'+filtro);return}if('pasta'in d)return await api('pasta',d.pasta);if('capas'in d){avisar('Buscando capas');const n=await api('capas','');await carregar();return avisar(n?(n===1?'1 capa adicionada':n+' capas adicionadas'):'Nenhuma capa nova encontrada')}if('atualizar'in d){await carregar();return avisar('Lista atualizada')}
  if(d.instalar){await api('instalar',d.instalar);return sondar()}if(d.config)return await api('configurar',d.config);if(d.pagina)return await api('pagina',d.pagina)}catch(e){avisar(e.message)}});
 document.addEventListener('input',e=>{if(e.target.id==='busca'){busca=e.target.value;listar()}});
-function mover(dx,dy){if(V.tela==='ctl'&&dy&&!listaSaves){$('#tela').scrollBy({top:dy*160});return}const a=document.activeElement,todos=[...document.querySelectorAll('[data-k],#busca')].filter(e=>(listaSaves?e.closest('#saves'):e.offsetParent)&&!e.disabled);if(!todos.includes(a))return focar();
+function mover(dx,dy){const a=document.activeElement,todos=[...document.querySelectorAll('[data-k],#busca')].filter(e=>(listaSaves?e.closest('#saves'):e.offsetParent)&&!e.disabled);if(!todos.includes(a))return focar();
  const r=a.getBoundingClientRect(),cx=r.x+r.width/2,cy=r.y+r.height/2;let m=null,mv=1e9;
  for(const e of todos){if(e===a)continue;const q=e.getBoundingClientRect(),x=q.x+q.width/2-cx,y=q.y+q.height/2-cy;
   if(dx){if(x*dx<=4||Math.min(q.bottom,r.bottom)-Math.max(q.top,r.top)<=0)continue;const v=Math.abs(x);if(v<mv){mv=v;m=e}}
@@ -253,7 +275,7 @@ function lerControle(){const agora=performance.now();
 let sond=false;
 async function sondar(){if(sond)return;sond=true;try{const s=await api('situacao'),emuAntes=inst?.emu,ativaAntes=inst&&inst.ativa;inst=s.instalacao.emu?s.instalacao:null;
   const d=$('#jogando');if(s.rodando&&d.hidden)mostrarJogando(s.rodando);else if(!s.rodando&&!d.hidden){d.hidden=true;await carregar()}
-  if(s.saves&&!listaSaves&&s.rodando)await abrirSaves(s.rodando);else if(!s.rodando&&listaSaves)fecharSaves();
+  if(s.saves&&s.saves!==pedidoSaves&&s.rodando){pedidoSaves=s.saves;await abrirSaves(s.rodando)}else if(listaSaves&&!s.saves)fecharSaves();
   if(s.erro)avisar(s.erro);
   if(s.capas!==capasVer){capasVer=s.capas;E=await api('estado');if(['emp','fav'].includes(V.tela)){const k=document.activeElement?.dataset?.k;listar();if(k)document.querySelector(`[data-k="${CSS.escape(k)}"]`)?.focus({preventScroll:true})}}
   const im=s.importacao;if(im.versao!==imp.versao&&!envio){const pri=imp.versao<0,novos=im.itens.some(x=>!imp.itens.some(y=>y.nome===x.nome&&y.estado===x.estado&&y.jogo===x.jogo))||imp.ocupado&&!im.ocupado;imp=im;imp.itens=im.itens||[];

@@ -99,3 +99,20 @@ func TestListaPorCimaDoJogo(t *testing.T) {
 		c.Wait()
 	}
 }
+
+// Fechar a janela com um jogo aberto não pode encerrar o Fliperama.
+func TestFecharJanela(t *testing.T) {
+	pronta := make(chan uintptr)
+	go janelaTeste("Fechar", 500, 400, 0, pronta)
+	h := <-pronta
+	deixar := make(chan bool, 1)
+	vigiarFechar(h, func() bool { return <-deixar })
+	for _, pode := range []bool{false, true} {
+		deixar <- pode
+		chamar("PostMessageW", h, 0x0010, 0, 0)
+		time.Sleep(500 * time.Millisecond)
+		if existe := chamar("IsWindow", h) != 0; existe == pode {
+			t.Errorf("podia fechar: %v; continua aberta: %v", pode, existe)
+		}
+	}
+}

@@ -19,6 +19,7 @@ func assumir(string) bool       { return true }
 func jaAberto() bool            { return false }
 func janela(a *App, url string) { fmt.Println(url); select {} }
 func trazerFliperama(*App, int) { fmt.Println("trazer fliperama") }
+func voltarAoFliperama()        {}
 func trazerJogo(*App, int)      { fmt.Println("trazer jogo") }
 
 // fora do Windows só há testes: grava o cartão quando pedem e deixa o RetroArch mostrar o texto.
@@ -31,3 +32,5 @@ func mostrarAviso(c *image.RGBA, _ int, _ time.Duration) error {
 	}
 	return errors.New("só no Windows")
 }
+
+var atualizarTela = func() {}

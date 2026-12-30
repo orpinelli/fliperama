@@ -20,6 +20,7 @@ type painel struct {
 	Cfg  string            `json:"cfg"`
 	Vp   *[4]int           `json:"vp"` // onde fica a imagem do jogo: x, y, largura, altura
 	Imgs map[string]string `json:"imgs"`
+	Pad  string            `json:"pad"` // controle conectado: "ps", "xbox" ou vazio
 	// medidas do cartão "Jogo salvo"
 	Aviso medidasAviso `json:"aviso"`
 }
@@ -51,7 +52,7 @@ func (a *App) gravarPainel(r *http.Request) error {
 		return err
 	}
 	a.mu.Lock()
-	a.painelVp, a.painelPronto, a.aviso = p.Vp, true, p.Aviso
+	a.painelVp, a.painelPronto, a.aviso, a.pad = p.Vp, true, p.Aviso, p.Pad
 	a.mu.Unlock()
 	return nil
 }
