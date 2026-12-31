@@ -445,7 +445,7 @@ func (a *App) configRetroarch(s Sistema, vaga int) (string, error) {
 		`video_fullscreen = "true"`,
 		`user_language = "7"`,
 		`quit_press_twice = "false"`,
-		`input_quit_gamepad_combo = "4"`,
+		`input_quit_gamepad_combo = "` + comboSair(a.pad) + `"`,
 		`input_menu_toggle_gamepad_combo = "2"`,
 		`config_save_on_exit = "false"`,
 	}

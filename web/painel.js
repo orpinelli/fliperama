@@ -4,6 +4,7 @@ const PROPORCAO={nds:2,ps1:4/3,nes:4/3,snes:4/3,n64:4/3,gb:10/9,gbc:10/9,gba:3/2
 // nomes das teclas do RetroArch como aparecem para o usuário
 const NOME_TECLA={enter:'Enter',kp_enter:'Enter num.',backspace:'Backspace',space:'Espaço',escape:'Esc',tab:'Tab',shift:'Shift',rshift:'Shift dir.',ctrl:'Ctrl',rctrl:'Ctrl dir.',insert:'Insert',del:'Delete',home:'Home',end:'End',pageup:'Page Up',pagedown:'Page Down',comma:',',period:'.',add:'+ num.',subtract:'− num.',multiply:'* num.',divide:'/ num.',up:'↑',down:'↓',left:'←',right:'→'};
 const nomeTecla=t=>NOME_TECLA[t]||(/^num\d$/.test(t)?t[3]:/^keypad\d$/.test(t)?t[6]+' num.':t.toUpperCase());
+const SAIR='play_replay'; // pede a confirmação em vez de fechar (sair.go)
 const ALTURA_BARRA=.042; // da tela, na barra do DS
 const LUGAR={x:[0,-1],a:[1,0],b:[0,1],y:[-1,0]};
 function desenharPainel(s,W,H,comControle,ps5,atalhos,pad,bot){
@@ -53,7 +54,7 @@ function desenharPainel(s,W,H,comControle,ps5,atalhos,pad,bot){
    b(130+L,'save_state','Salvar',atalho(m,'save_state'),0,1);b(170+L,'screenshot','Meus saves',atalho(m,'screenshot'));vao();
    b(105,'volume_down','Vol −',atalho(m,'volume_down'));b(105,'volume_up','Vol +',atalho(m,'volume_up'));b(105,'audio_mute','Mudo',atalho(m,'audio_mute'));vao();
    b(165,'toggle_fast_forward','Acelerar',atalho(m,'toggle_fast_forward'));b(105+L/2,'menu_toggle','Menu',atalho(m,'menu_toggle'));b(160,'r3','Trocar telas',rotulo(acha('r3'),m));if(bot){vao();b(110,'retrok_f14','Bot','F7')}vao();b(90,'overlay_next','Ocultar','','o');
-   const s=(m?200:100)*f*u;o.botao('exit_emulator',W-10*u-s,y,s,a,'Sair',atalho(m,'exit_emulator'))})};
+   const s=(m?200:100)*f*u;o.botao(SAIR,W-10*u-s,y,s,a,'Sair',atalho(m,'exit_emulator'))})};
  const paginas={};
  for(const m of[0,1]){const tipo=m?'c':'t';
   if(modo==='ds'){paginas[tipo]=[barra(m,R(H*ALTURA_BARRA))];
@@ -62,7 +63,7 @@ function desenharPainel(s,W,H,comControle,ps5,atalhos,pad,bot){
    folha('dir'+tipo,W-lado,0,lado,H,o=>{const x=14*u,w=o.w-28*u,a=76*u,b=(y,t,...r)=>o.botao(t,x,y*u,w,a,...r),d=(y,p,q)=>{o.botao(p[0],x,y*u,w/2-5*u,a,p[1],p[2]);o.botao(q[0],x+w/2+5*u,y*u,w/2-5*u,a,q[1],q[2])};
     b(20,'save_state','Salvar',atalho(m,'save_state'),0,1);b(106,'screenshot','Meus saves',atalho(m,'screenshot'));
     d(226,['volume_down','Vol −',atalho(m,'volume_down')],['volume_up','Vol +',atalho(m,'volume_up')]);b(312,'audio_mute','Mudo',atalho(m,'audio_mute'));b(432,'toggle_fast_forward','Acelerar',atalho(m,'toggle_fast_forward'));b(518,'menu_toggle','Menu',atalho(m,'menu_toggle'));
-    b(638,'overlay_next',m?'Ver teclado':'Ver controle','',m?'t':'c');b(724,'overlay_next','Ocultar','','o');b(984,'exit_emulator','Sair',atalho(m,'exit_emulator'))})]}
+    b(638,'overlay_next',m?'Ver teclado':'Ver controle','',m?'t':'c');b(724,'overlay_next','Ocultar','','o');b(984,SAIR,'Sair',atalho(m,'exit_emulator'))})]}
  const larga=Math.min(180*u,modo==='lados'?lado:180*u);
  paginas.o=[folha('aba',modo==='ds'?W/2-90*u:0,0,larga,(modo==='ds'?34:44)*u,o=>{o.g.globalAlpha=.75;o.botao('overlay_next',4*u,2*u,o.w-8*u,o.h-6*u,modo==='ds'?'Mostrar barra':'Mostrar ajuda','',comControle?'c':'t')},true)];
  // cartão de "Jogo salvo": o servidor completa com a imagem, a data e a hora de cada save

@@ -277,6 +277,15 @@ func atalhosControle(pad string) []string {
 	return []string{`input_enable_hotkey_btn = "8"`, `input_` + botaoSair + `_btn = "9"`, `input_save_state_btn = "5"`, `input_screenshot_btn = "4"`}
 }
 
+// comboSair é a combinação de botões com que o próprio RetroArch fecha o jogo: Select + Start. No
+// controle de PlayStation ela fica desligada, porque ali os mesmos botões pedem a confirmação.
+func comboSair(pad string) string {
+	if pad == "ps" {
+		return "0"
+	}
+	return "4"
+}
+
 // gatilhosDS faz o R2 do controle de PS5 valer como o R do DS, junto com o R1, e passa o toque
 // na tela pelo analógico (antes no R2) para o L2. Os eixos são os do perfil do RetroArch: L2 é
 // o 3 e R2 é o 4; o eixo 15 não existe e desliga a função antiga do L2.
