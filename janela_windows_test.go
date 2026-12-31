@@ -110,8 +110,12 @@ func TestListaPorCimaDoJogo(t *testing.T) {
 			t.Errorf("a pergunta não ficou no meio: %+v", r)
 		}
 		rapido("escolher outro jogo", mostrarFliperama)
-		if l, al := medir(); l != 900 || al != 600 || chamar("GetForegroundWindow") != hwndFliperama {
+		time.Sleep(300 * time.Millisecond) // o Windows muda o tamanho sem esperar
+		if l, al := medir(); l != 900 || al != 600 {
 			t.Errorf("a janela inteira não apareceu: %dx%d", l, al)
+		}
+		if chamar("GetForegroundWindow") != hwndFliperama {
+			t.Error("a janela inteira ficou atrás do jogo")
 		}
 		rapido("voltar ao jogo", func() { trazerJogo(a, pid) })
 		if ocupado == "0s" && chamar("GetForegroundWindow") != jogo {
