@@ -25,8 +25,10 @@ type Dados struct {
 	Segundos  map[string]int64 `json:"segundos"`
 	// teclas escolhidas pelo usuário: videogame (ou "atalhos"), botão, tecla
 	Teclas map[string]map[string]string `json:"teclas,omitempty"`
-	// versão do núcleo próprio de DS que não funcionou neste computador
-	NucleoRuim string `json:"nucleoRuim,omitempty"`
+	// volume dos jogos, de 0 a 100; vazio vale 100
+	Volume *int `json:"volume,omitempty"`
+	// situação do núcleo próprio de DS neste computador
+	Nucleo situacaoNucleo `json:"nucleo"`
 }
 
 type App struct {
@@ -41,23 +43,25 @@ type App struct {
 	chave   string
 	logf    *os.File
 
-	errosInst     map[string]string // protegido por inst
-	capasMu       sync.Mutex
-	capasTentadas map[string]bool
-	capasVer      int          // protegido por mu
-	painelVp      *[4]int      // idem
-	painelPronto  bool         // idem
-	aviso         medidasAviso // idem
-	verSaves      int          // idem: número do último pedido da lista de saves; 0 quando fechada
-	pedidos       int          // idem
-	porta         int          // idem: porta das ordens ao RetroArch
-	usandoNucleo  string       // idem: versão do núcleo próprio em uso
-	pad           string       // idem: controle conectado
-	partida       *partida     // idem
-	impMu         sync.Mutex   // uma importação por vez
-	impSeq        int
-	pendentes     map[string]*sessao
-	imp           struct {
+	errosInst      map[string]string // protegido por inst
+	capasMu        sync.Mutex
+	capasTentadas  map[string]bool
+	capasVer       int          // protegido por mu
+	painelVp       *[4]int      // idem
+	painelPronto   bool         // idem
+	aviso          medidasAviso // idem
+	selecao        selecao      // idem
+	falhasSeguidas int          // idem: aberturas do núcleo próprio que falharam agora
+	verSaves       int          // idem: número do último pedido da lista de saves; 0 quando fechada
+	pedidos        int          // idem
+	porta          int          // idem: porta das ordens ao RetroArch
+	usandoNucleo   string       // idem: versão do núcleo próprio em uso
+	pad            string       // idem: controle conectado
+	partida        *partida     // idem
+	impMu          sync.Mutex   // uma importação por vez
+	impSeq         int
+	pendentes      map[string]*sessao
+	imp            struct {
 		sync.Mutex
 		Importacao
 	}
@@ -260,15 +264,18 @@ func (a *App) jogar(id string) error {
 			a.erro = "O emulador fechou logo ao abrir. Confira se o jogo está completo e se a BIOS está na pasta."
 		}
 		a.salvar()
-		denovo := err != nil && durou < 12*time.Second && s.ID == "nds" && a.usandoNucleo != ""
-		if denovo { // o núcleo próprio falhou: guarda isso e abre com o oficial
-			a.dados.NucleoRuim, a.painelPronto, a.erro = a.usandoNucleo, a.painelVp != nil, ""
-			a.salvar()
+		denovo := s.ID == "nds" && a.usandoNucleo != "" && a.conferirNucleo(err != nil, durou)
+		if denovo {
+			a.painelPronto, a.erro = a.painelVp != nil, ""
 		}
+		if !denovo {
+			a.falhasSeguidas = 0
+		}
+		a.salvar()
 		a.mu.Unlock()
 		a.log("fechou %s após %s: %v", id, durou.Round(time.Second), err)
 		if denovo {
-			a.log("núcleo com som em tempo real falhou; usando o oficial")
+			a.log("o jogo falhou logo ao abrir; tentando de novo")
 			if err := a.jogar(id); err == nil {
 				return
 			}
@@ -336,6 +343,7 @@ func (a *App) rotas() http.Handler {
 	})
 	m.HandleFunc("POST /api/bluetooth", func(w http.ResponseWriter, r *http.Request) { abrir("ms-settings:bluetooth"); resp(w, true) })
 	m.HandleFunc("POST /api/continuar", func(w http.ResponseWriter, r *http.Request) { a.continuar(); resp(w, true) })
+	m.HandleFunc("POST /api/selecao", func(w http.ResponseWriter, r *http.Request) { a.mostrarSelecao(corpo(r)); resp(w, true) })
 	m.HandleFunc("POST /api/apagarsave", func(w http.ResponseWriter, r *http.Request) {
 		if arq := a.arquivoSave(corpo(r)); arq != "" {
 			os.Remove(arq)

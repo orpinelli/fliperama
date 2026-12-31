@@ -53,7 +53,7 @@ func mostrarAviso(img *image.RGBA, pid int, tempo time.Duration) error {
 		defer avisoMu.Unlock()
 		runtime.LockOSThread() // a janela pertence a esta linha de execução
 		defer runtime.UnlockOSThread()
-		h, err := janelaAviso(img, pid)
+		h, err := janelaAviso(img, pid, false)
 		pronto <- err
 		if err != nil {
 			return
@@ -74,7 +74,7 @@ func mostrarAviso(img *image.RGBA, pid int, tempo time.Duration) error {
 	}
 }
 
-func janelaAviso(img *image.RGBA, pid int) (uintptr, error) {
+func janelaAviso(img *image.RGBA, pid int, centro bool) (uintptr, error) {
 	w, h := img.Bounds().Dx(), img.Bounds().Dy()
 	tela := retangulo{0, 0, int32(chamar("GetSystemMetrics", 0)), int32(chamar("GetSystemMetrics", 1))}
 	if j := janelaDoJogo(pid); j != 0 {
@@ -85,6 +85,9 @@ func janelaAviso(img *image.RGBA, pid int) (uintptr, error) {
 	}
 	margem := (tela.Base - tela.Topo) / 40
 	x, y := tela.Esq+margem, tela.Base-int32(h)-margem
+	if centro {
+		x = (tela.Esq + tela.Dir - int32(w)) / 2
+	}
 
 	// WS_EX_LAYERED | TRANSPARENT | TOPMOST | TOOLWINDOW | NOACTIVATE, estilo WS_POPUP
 	hwnd, _, err := user32.NewProc("CreateWindowExW").Call(0x00080000|0x20|0x8|0x80|0x08000000, uintptr(unsafe.Pointer(classeAviso())), 0, 0x80000000,
@@ -92,10 +95,19 @@ func janelaAviso(img *image.RGBA, pid int) (uintptr, error) {
 	if hwnd == 0 {
 		return 0, err
 	}
-	falhou := func(oque string) (uintptr, error) {
+	if err := pintarAviso(hwnd, img, x, y); err != nil {
 		chamar("DestroyWindow", hwnd)
-		return 0, errors.New(oque)
+		return 0, err
 	}
+	chamar("ShowWindow", hwnd, 8) // mostra sem ativar
+	chamar("SetWindowPos", hwnd, ^uintptr(0), 0, 0, 0, 0, 0x0001|0x0002|swpNaoAtivar|swpMostrar)
+	return hwnd, nil
+}
+
+// pintarAviso desenha ou redesenha o conteúdo da janela.
+func pintarAviso(hwnd uintptr, img *image.RGBA, x, y int32) error {
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	falhou := func(oque string) error { return errors.New(oque) }
 	tdc := chamar("GetDC", 0)
 	defer chamar("ReleaseDC", 0, tdc)
 	dc, _, _ := gdi32.NewProc("CreateCompatibleDC").Call(tdc)
@@ -130,7 +142,70 @@ func janelaAviso(img *image.RGBA, pid int) (uintptr, error) {
 		uintptr(unsafe.Pointer(&orig)), 0, uintptr(unsafe.Pointer(&mistura)), 2); r == 0 {
 		return falhou("não foi possível desenhar o aviso")
 	}
-	chamar("ShowWindow", hwnd, 8) // mostra sem ativar
-	chamar("SetWindowPos", hwnd, ^uintptr(0), 0, 0, 0, 0, 0x0001|0x0002|swpNaoAtivar|swpMostrar)
-	return hwnd, nil
+	return nil
+}
+
+type pedidoVolume struct {
+	img   *image.RGBA
+	pid   int
+	tempo time.Duration
+	erro  chan error
+}
+
+var pedidosVolume = sync.OnceValue(func() chan pedidoVolume {
+	c := make(chan pedidoVolume, 32)
+	go func() {
+		runtime.LockOSThread() // a janela pertence a esta linha de execução
+		var h uintptr
+		var fim time.Time
+		var x, y int32
+		for {
+			var p pedidoVolume
+			if h == 0 {
+				p = <-c
+			} else {
+				select {
+				case p = <-c:
+				case <-time.After(15 * time.Millisecond):
+				}
+				var m mensagem
+				for r := uintptr(1); r != 0; {
+					if r, _, _ = user32.NewProc("PeekMessageW").Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, 1); r != 0 {
+						user32.NewProc("DispatchMessageW").Call(uintptr(unsafe.Pointer(&m)))
+					}
+				}
+			}
+			if p.img != nil {
+				var err error
+				if h == 0 { // abre uma vez; depois só redesenha, sem piscar
+					if h, err = janelaAviso(p.img, p.pid, true); err == nil {
+						var r retangulo
+						user32.NewProc("GetWindowRect").Call(h, uintptr(unsafe.Pointer(&r)))
+						x, y = r.Esq, r.Topo
+					}
+				} else {
+					err = pintarAviso(h, p.img, x, y)
+				}
+				fim = time.Now().Add(p.tempo)
+				p.erro <- err
+			}
+			if h != 0 && time.Now().After(fim) {
+				chamar("DestroyWindow", h)
+				h = 0
+			}
+		}
+	}()
+	return c
+})
+
+// mostrarVolume mostra a barra de volume no centro, embaixo, e a mantém enquanto muda.
+func mostrarVolume(img *image.RGBA, pid int, tempo time.Duration) error {
+	p := pedidoVolume{img, pid, tempo, make(chan error, 1)}
+	pedidosVolume() <- p
+	select {
+	case err := <-p.erro:
+		return err
+	case <-time.After(3 * time.Second):
+		return errors.New("a janela do volume não respondeu")
+	}
 }

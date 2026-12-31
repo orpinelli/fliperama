@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // nucleoDS prepara o núcleo de DS que mantém o som em velocidade normal ao acelerar o jogo.
@@ -20,7 +21,10 @@ func (a *App) nucleoDS(dir, oficial string) string {
 	}
 	soma := sha256.Sum256(gz)
 	versao := hex.EncodeToString(soma[:6])
-	if a.dados.NucleoRuim == versao {
+	if a.dados.Nucleo.Versao != versao {
+		a.dados.Nucleo = situacaoNucleo{Versao: versao}
+	}
+	if a.falhasSeguidas >= 2 || !a.dados.Nucleo.Bom && a.dados.Nucleo.Falhas >= 2 {
 		return oficial
 	}
 	pasta := filepath.Join(dir, "cores", "fliperama")
@@ -52,4 +56,28 @@ func (a *App) nucleoDS(dir, oficial string) string {
 func existe(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// situacaoNucleo guarda se o núcleo próprio funciona neste computador.
+type situacaoNucleo struct {
+	Versao string `json:"versao,omitempty"`
+	Bom    bool   `json:"bom,omitempty"`    // já rodou um jogo por mais de um minuto
+	Falhas int    `json:"falhas,omitempty"` // seguidas, antes de rodar bem
+}
+
+// conferirNucleo registra como foi a partida e diz se convém abrir o jogo de novo. Uma falha
+// isolada não condena o núcleo: só depois de duas seguidas o jogo abre com o oficial, e quem já
+// rodou bem ganha nova chance na próxima vez. Pede a.mu travado.
+func (a *App) conferirNucleo(falhou bool, durou time.Duration) bool {
+	n := &a.dados.Nucleo
+	if falhou && durou < 12*time.Second {
+		a.falhasSeguidas++
+		n.Falhas++
+		return true
+	}
+	a.falhasSeguidas = 0
+	if durou > time.Minute {
+		n.Bom, n.Falhas = true, 0
+	}
+	return false
 }

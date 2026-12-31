@@ -70,6 +70,10 @@ function desenharPainel(s,W,H,comControle,ps5,atalhos,pad){
  folha('avisofundo',0,0,(fw+44+390)*u,250*u,o=>{o.g.fillStyle=COR.cartao;o.g.fillRect(0,0,o.w,o.h);o.g.strokeStyle=COR.foco;o.g.lineWidth=Math.max(2,3*u);o.g.strokeRect(o.g.lineWidth/2,o.g.lineWidth/2,o.w-o.g.lineWidth,o.h-o.g.lineWidth);
   o.max=370*u;o.texto('Jogo salvo',aviso.tx,58*u,42,COR.foco,'left',700);o.texto('Para voltar a este ponto,',aviso.tx,174*u,22,COR.suave,'left',500);o.texto('abra Meus saves'+(atalho(comControle,'screenshot')?` (${atalho(comControle,'screenshot')})`:''),aviso.tx,204*u,22,COR.suave,'left',500);o.max=0});
  folha('avisoletras',0,0,aviso.cw*CEL.length,aviso.ch,o=>{o.g.fillStyle=COR.cartao;o.g.fillRect(0,0,o.w,o.h);[...CEL].forEach((l,i)=>o.texto(l,(i+.5)*aviso.cw,aviso.ch/2,33,COR.texto,'center',600))});
+ // cartão do volume: o servidor completa com a barra cheia até o ponto certo e o número
+ const VL=440*u,VA=78*u,bx=R(150*u),bl=R(200*u),ba=R(12*u);Object.assign(aviso,{vx:bx,vy:R((VA-ba)/2),vtx:R(VL-20*u),vty:R((VA-aviso.ch)/2)});
+ folha('volumefundo',0,0,VL,VA,o=>{o.g.fillStyle=COR.cartao;o.g.fillRect(0,0,o.w,o.h);o.texto('Volume',24*u,VA/2,28,COR.texto,'left',600);o.g.fillStyle=COR.linha;o.g.fillRect(aviso.vx,aviso.vy,bl,ba)});
+ folha('volumebarra',0,0,bl,ba,o=>{o.g.fillStyle=COR.foco;o.g.fillRect(0,0,o.w,o.h)});
  // a primeira página é a que aparece ao abrir; em telas largas o painel começa recolhido
  const ini=modo==='sobre'?'o':comControle?'c':'t',nomes=[ini,...['t','c','o'].filter(k=>k!==ini)];
  const L=['overlays = '+nomes.length],N=v=>v.toFixed(6);
@@ -78,4 +82,5 @@ function desenharPainel(s,W,H,comControle,ps5,atalhos,pad){
   for(const f of paginas[nome]){add('nul',f.x+f.w/2,f.y+f.h/2,f.w/2,f.h/2);L.push(`${p}_desc${k++}_overlay = "${f.img}"`)}
   for(const f of paginas[nome])for(const z of f.zonas){add(z.b,f.x+z.x,f.y+z.y,z.w,z.h);if(z.prox)L.push(`${p}_desc${k}_next_target = "${z.prox}"`);if(z.img)L.push(`${p}_desc${k}_overlay = "${z.img}"`,`${p}_desc${k}_alpha_mod = 0.0`);k++}
   L.push(`${p}_descs = ${k}`)});
- return{cfg:L.join('\n')+'\n',vp,imgs,modo,aviso,pad}}
+ const bs=paginas[nomes[0]].concat(paginas.t).flatMap(f=>f.zonas.filter(z=>z.b==='screenshot').map(z=>[R(f.x+z.x-z.w),R(f.y+z.y-z.h),R(f.y+z.y+z.h)]))[0]||[R(16*u),0,R(10*u)];
+ return{cfg:L.join('\n')+'\n',vp,imgs,modo,aviso,pad,sel:bs}}

@@ -34,3 +34,5 @@ func mostrarAviso(c *image.RGBA, _ int, _ time.Duration) error {
 }
 
 var atualizarTela = func() {}
+
+func mostrarVolume(c *image.RGBA, pid int, t time.Duration) error { return mostrarAviso(c, pid, t) }

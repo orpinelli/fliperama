@@ -23,6 +23,8 @@ type painel struct {
 	Pad  string            `json:"pad"` // controle conectado: "ps", "xbox" ou vazio
 	// medidas do cartão "Jogo salvo"
 	Aviso medidasAviso `json:"aviso"`
+	// canto do botão "Meus saves", onde a lista abre
+	Sel [3]int `json:"sel"`
 }
 
 var rePainel = regexp.MustCompile(`^[a-z0-9]{1,20}\.png$`)
@@ -53,6 +55,7 @@ func (a *App) gravarPainel(r *http.Request) error {
 	}
 	a.mu.Lock()
 	a.painelVp, a.painelPronto, a.aviso, a.pad = p.Vp, true, p.Aviso, p.Pad
+	a.selecao = selecao{X: p.Sel[0], Topo: p.Sel[1], Base: p.Sel[2]}
 	a.mu.Unlock()
 	return nil
 }

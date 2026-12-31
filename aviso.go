@@ -17,6 +17,8 @@ type medidasAviso struct {
 	PX, PY, PW, PH int
 	TX, TY, CW, CH int
 	Letras         string
+	// cartão do volume: canto da barra e fim do número
+	VX, VY, VTX, VTY int
 }
 
 func lerPNG(arq string) (image.Image, error) {

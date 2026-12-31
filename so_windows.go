@@ -115,7 +115,7 @@ func trazerFliperama(a *App, pid int) {
 		a.log("saves: sem janela para mostrar")
 		return
 	}
-	atualizarTela()
+	virarSelecao(a, h, janelaDoJogo(pid))
 	chamar("SetWindowPos", h, ^uintptr(0), 0, 0, 0, 0, swpSoOrdem|swpMostrar)
 	ok := ativar(h)
 	if !ok { // o jogo não soltou a tela: minimiza-o
@@ -130,6 +130,62 @@ func trazerFliperama(a *App, pid int) {
 	a.log("saves: lista em primeiro plano")
 }
 
+var (
+	normalMu sync.Mutex
+	normal   struct { // como a janela era antes de virar seletor
+		guardada bool
+		estilo   uintptr
+		lugar    retangulo
+	}
+)
+
+const (
+	gwlEstilo  = ^uintptr(15) // -16
+	swpMoldura = 0x0020
+	swpSemZ    = 0x0004
+	swpNaoEspe = 0x4000
+)
+
+// virarSelecao tira a moldura da janela e a põe junto do botão "Meus saves", sobre o jogo.
+func virarSelecao(a *App, h, jogo uintptr) {
+	a.mu.Lock()
+	s := a.selecao
+	a.mu.Unlock()
+	var t retangulo
+	if s.L < 1 || s.A < 1 || s.Base < 1 || jogo == 0 {
+		return
+	}
+	if r, _, _ := user32.NewProc("GetWindowRect").Call(jogo, uintptr(unsafe.Pointer(&t))); r == 0 || t.Dir-t.Esq < 300 {
+		return
+	}
+	normalMu.Lock()
+	defer normalMu.Unlock()
+	if !normal.guardada {
+		if chamar("IsIconic", h) != 0 {
+			chamar("ShowWindow", h, 4) // restaura sem ativar
+		}
+		normal.estilo = chamar("GetWindowLongPtrW", h, gwlEstilo)
+		user32.NewProc("GetWindowRect").Call(h, uintptr(unsafe.Pointer(&normal.lugar)))
+		normal.guardada = true
+	}
+	x, y, l, al := s.lugar(int(t.Dir-t.Esq), int(t.Base-t.Topo))
+	chamar("SetWindowLongPtrW", h, gwlEstilo, 0x80000000|0x02000000|normal.estilo&0x10000000) // só o miolo
+	chamar("SetWindowPos", h, ^uintptr(0), uintptr(int(t.Esq)+x), uintptr(int(t.Topo)+y), uintptr(l), uintptr(al), swpMoldura|swpNaoAtivar|swpMostrar)
+}
+
+// voltarJanela desfaz virarSelecao.
+func voltarJanela() {
+	normalMu.Lock()
+	defer normalMu.Unlock()
+	if !normal.guardada {
+		return
+	}
+	normal.guardada = false
+	h, r := hwndFliperama, normal.lugar
+	chamar("SetWindowLongPtrW", h, gwlEstilo, normal.estilo)
+	chamar("SetWindowPos", h, 0, uintptr(r.Esq), uintptr(r.Topo), uintptr(r.Dir-r.Esq), uintptr(r.Base-r.Topo), swpMoldura|swpNaoAtivar|swpSemZ|swpNaoEspe)
+}
+
 // trazerJogo devolve a tela ao emulador.
 func trazerJogo(a *App, pid int) {
 	if hwndFliperama != 0 {
@@ -138,6 +194,7 @@ func trazerJogo(a *App, pid int) {
 	if j := janelaDoJogo(pid); j != 0 {
 		a.log("de volta ao jogo: %v", ativar(j))
 	}
+	voltarJanela()
 }
 
 var (
@@ -169,6 +226,7 @@ func voltarAoFliperama() {
 		return
 	}
 	atualizarTela()
+	voltarJanela()
 	chamar("SetWindowPos", hwndFliperama, ^uintptr(1), 0, 0, 0, 0, swpSoOrdem|swpNaoAtivar)
 	ativar(hwndFliperama)
 }

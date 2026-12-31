@@ -80,20 +80,18 @@ footer span{display:flex;align-items:center;gap:8px}
 #aviso{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);background:var(--texto);color:var(--fundo);padding:12px 20px;border-radius:10px;font-weight:600;max-width:80vw}
 #jogando{position:fixed;inset:0;background:var(--fundo);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:30px}
 #jogando h2{font-size:34px}#jogando p{color:var(--suave)}
-#saves{position:fixed;inset:0;background:var(--fundo);overflow:auto;padding:0 40px 40px;z-index:5}
-#saves .cab{position:sticky;top:0;background:var(--fundo);display:flex;align-items:center;gap:14px;padding:22px 0 16px;z-index:1}#saves h2{font-size:30px;flex:1;line-height:1.1}
-.lsaves{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:20px}
-.sv{background:var(--painel);border:1px solid var(--linha);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
-.sv .ir{display:block;width:100%;border-radius:14px 14px 0 0}.sv .ir:hover b{text-decoration:underline}.sv img,.sv .semimg{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#000}
-.sv .semimg{display:grid;place-items:center;color:var(--suave)}.sv .ir span{display:block;padding:12px 16px 4px}.sv b{font-size:18px}.sv small{display:block;color:var(--suave);font-size:14px}
-.sv .fora{align-self:flex-end;color:var(--suave);font-size:14px;padding:6px 12px 10px;border-radius:8px}.sv .fora:hover,.sv .fora.certeza{color:#ff9d8f}
+#saves{position:fixed;inset:0;background:var(--painel);border:2px solid var(--foco);overflow:auto;z-index:5;padding:6px;scrollbar-width:thin}
+#saves .vazio{padding:22px 16px;margin:0;text-align:left}#saves .vazio h2{font-size:19px}
+.sv{display:flex;align-items:center;gap:4px}.sv .ir{flex:1;min-width:0;display:flex;align-items:center;gap:12px;padding:6px;border-radius:8px;text-align:left}.sv .ir:hover,.sv .ir:focus{background:var(--linha)}
+.sv img,.sv .semimg{width:112px;height:63px;flex:none;object-fit:contain;background:#000;border-radius:4px}.sv .semimg{display:grid;place-items:center;color:var(--suave);font-size:12px}
+.sv b{font-size:17px;display:block}.sv small{color:var(--suave);font-size:13px}.sv .fora{flex:none;color:var(--suave);font-size:14px;padding:10px 10px;border-radius:8px}.sv .fora:hover,.sv .fora.certeza{color:#ff9d8f}
 [hidden]{display:none!important}
 @media(max-width:720px){header,main,footer{padding-left:18px;padding-right:18px}.estante{height:200px}.filtros input{margin-left:0;width:100%}.emu{grid-template-columns:1fr}.emu .botoes{grid-row:auto;grid-column:1}footer{gap:14px;flex-wrap:wrap}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
 <header id="topo"></header><main id="tela"></main><footer id="legenda"></footer>
 <div id="aviso" role="status" hidden></div>
-<div id="jogando" hidden><h2></h2><p id="sair"></p><p style="margin-top:14px"><button class="acao forte" data-continuar>Voltar ao jogo</button> <button class="acao" data-sair>Fechar o jogo</button></p></div><div id="saves" role="dialog" aria-label="Meus saves" hidden></div><div id="cobre" hidden>Solte aqui para adicionar</div><input type="file" id="arqs" multiple hidden><input type="file" id="pasta" webkitdirectory hidden>
+<div id="jogando" hidden><h2></h2><p id="sair"></p><p style="margin-top:14px"><button class="acao forte" data-continuar>Voltar ao jogo</button> <button class="acao" data-sair>Fechar o jogo</button></p></div><div id="saves" role="listbox" aria-label="Meus saves" hidden></div><div id="cobre" hidden>Solte aqui para adicionar</div><input type="file" id="arqs" multiple hidden><input type="file" id="pasta" webkitdirectory hidden>
 <script src="painel.js"></script>
 <script>
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -106,7 +104,7 @@ const plural=n=>n===1?'1 jogo':n+' jogos';
 async function carregar(){E=await api('estado');desenhar()}
 function ir(v){pilha.push({v:V,f:document.activeElement?.dataset?.k,filtro});V=v;filtro='';busca='';desenhar();focar()}
 function voltar(){if(!pilha.length)return;const p=pilha.pop();V=p.v;filtro=p.filtro;busca='';desenhar();focar(p.f)}
-function focar(k){if(listaSaves)return(document.querySelector('[data-carregar]')||document.querySelector('[data-continuar]'))?.focus();const e=(k&&document.querySelector(`[data-k="${CSS.escape(k)}"]`))||$('#tela [data-jogar]')||$('#tela [data-k]');if(e)e.focus({preventScroll:false})}
+function focar(k){if(listaSaves)return focoSaves();const e=(k&&document.querySelector(`[data-k="${CSS.escape(k)}"]`))||$('#tela [data-jogar]')||$('#tela [data-k]');if(e)e.focus({preventScroll:false})}
 function cartao(j){const s=sis(j.sistema),c=emp(s.empresa).cor;
  return `<div class="jogo" style="--cor:${esc(c)}"><button class="foco" data-k="${esc(j.id)}" data-jogar="${esc(j.id)}"><div class="capa">${j.capa?`<img src="${esc(j.capa)}" alt="" loading="lazy">`:`<div class="sem">${esc(j.nome)}</div>`}</div><div class="titulo">${esc(j.nome)}</div><div class="info">${esc(s.curto)}${j.minutos?` · ${j.minutos<60?j.minutos+' min':Math.floor(j.minutos/60)+' h'}`:''}</div></button><button class="cor" tabindex="-1" data-fav="${esc(j.id)}" aria-pressed="${j.favorito}" aria-label="Favoritar ${esc(j.nome)}">${COR}</button></div>`}
 function desenhar(){
@@ -205,16 +203,19 @@ async function jogar(id){try{await prepararPainel(id);await api('jogar',id);if(i
 let listaSaves=null,pedidoSaves=0;
 function quandoFoi(ms){const d=new Date(ms),h=new Date(),hora=d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}),dia=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()).getTime(),n=Math.round((dia(h)-dia(d))/864e5);
  return[n===0?'Hoje':n===1?'Ontem':d.toLocaleDateString('pt-BR',{day:'numeric',month:'long',...(d.getFullYear()===h.getFullYear()?{}:{year:'numeric'})}),hora]}
-function pintarSaves(){const d=$('#saves'),j=E.jogos.find(j=>j.id===listaSaves.jogo);
- d.innerHTML=`<div class="cab"><h2>Meus saves${j?` <span style="color:var(--suave);font-size:18px;font-weight:500">${esc(j.nome)}</span>`:''}</h2><button class="acao" data-k="s-sair" data-sair>Fechar o jogo</button><button class="acao forte" data-k="s-continuar" data-continuar>Continuar jogando</button></div>`+
- (listaSaves.l.length?`<div class="lsaves">${listaSaves.l.map((s,i)=>{const[a,b]=quandoFoi(s.quando);return `<div class="sv"><button class="ir" data-k="s-${s.n}" data-carregar="${s.n}">${s.imagem?`<img alt="" src="api/miniatura?n=${s.n}&t=${s.quando}">`:'<i class="semimg">Sem imagem</i>'}<span><b>${a}, ${b}</b><small>${i?'Clique para voltar a este ponto':'Último save'}</small></span></button><button class="fora" data-k="x-${s.n}" data-apagar="${s.n}">Excluir</button></div>`}).join('')}</div>`
- :'<div class="vazio"><h2>Você ainda não salvou</h2><p>Volte ao jogo e clique em Salvar, ou pressione F2. Cada vez que salvar, um novo ponto aparece aqui.</p></div>')}
-async function abrirSaves(id){listaSaves={jogo:id,l:await api('saves')};pintarSaves();$('#saves').hidden=false;(document.querySelector('[data-carregar]')||document.querySelector('[data-continuar]'))?.focus()}
+function pintarSaves(){$('#saves').innerHTML=listaSaves.l.length?listaSaves.l.map((s,i)=>{const[a,b]=quandoFoi(s.quando);return `<div class="sv"><button class="ir" role="option" data-k="s-${s.n}" data-carregar="${s.n}">${s.imagem?`<img alt="" src="api/miniatura?n=${s.n}&t=${s.quando}">`:'<i class="semimg">Sem imagem</i>'}<span><b>${a}, ${b}</b>${i?'':'<small>Último save</small>'}</span></button><button class="fora" data-k="x-${s.n}" data-apagar="${s.n}">Excluir</button></div>`}).join('')
+ :'<div class="vazio" tabindex="-1" data-k="s-vazio"><h2>Nenhum save ainda</h2><p>Clique em Salvar durante o jogo.</p></div>'}
+// a lista abre como um seletor, junto do botão "Meus saves": o servidor encolhe a janela até ela
+async function abrirSaves(id){listaSaves={jogo:id,l:await api('saves'),desde:Date.now()};pintarSaves();const d=$('#saves'),f=devicePixelRatio,z=Math.max(1,screen.height/1080);d.style.zoom=z;d.hidden=false;focoSaves();
+ await api('selecao',[Math.round(430*z*f),Math.round((listaSaves.l.length?Math.min(6.5,listaSaves.l.length)*75+16:120)*z*f)].join(',')).catch(()=>{});if(listaSaves){listaSaves.desde=Date.now();focoSaves()}}
+const focoSaves=()=>(document.querySelector('[data-carregar]')||document.querySelector('[data-k="s-vazio"]'))?.focus();
 function fecharSaves(){listaSaves=null;$('#saves').hidden=true}
+// clicar no jogo fecha a lista, como em qualquer seletor
+addEventListener('blur',()=>setTimeout(()=>{if(listaSaves&&Date.now()-listaSaves.desde>500&&!document.hasFocus())continuarJogo()},60));
 async function carregarSave(n){fecharSaves();try{await api('carregar',n)}catch(e){avisar(e.message)}}
 async function continuarJogo(){fecharSaves();await api('continuar','').catch(()=>{})}
-async function apagarSave(b){if(!b.classList.contains('certeza')){b.classList.add('certeza');b.textContent='Excluir de vez?';return}
- const i=listaSaves.l.findIndex(s=>String(s.n)===b.dataset.apagar);listaSaves.l=await api('apagarsave',b.dataset.apagar);pintarSaves();(document.querySelectorAll('[data-carregar]')[Math.max(0,i-1)]||document.querySelector('[data-continuar]'))?.focus()}
+async function apagarSave(b){if(!b.classList.contains('certeza')){b.classList.add('certeza');b.textContent='Confirmar?';return}
+ const i=listaSaves.l.findIndex(s=>String(s.n)===b.dataset.apagar);listaSaves.l=await api('apagarsave',b.dataset.apagar);pintarSaves();(document.querySelectorAll('[data-carregar]')[Math.max(0,i-1)]||document.querySelector('[data-k="s-vazio"]'))?.focus()}
 function mostrarJogando(id){const d=$('#jogando'),j=E.jogos.find(j=>j.id===id);d.querySelector('h2').textContent=j?j.nome:'Jogo aberto';d.hidden=false;textoSair()}
 document.addEventListener('click',async ev=>{const b=ev.target.closest('button');if(!b)return;const d=b.dataset;
  if('troca'in d){const[a,c]=d.troca.split(':');captura={sis:a,bot:c};return refazCtl(d.k)}if('ctlsis'in d){ctlSis=d.ctlsis;return refazCtl(d.k)}if('blue'in d)return api('bluetooth','');

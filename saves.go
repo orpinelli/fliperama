@@ -83,6 +83,9 @@ func (a *App) iniciar(c *exec.Cmd, s Sistema, j Jogo) (*partida, error) {
 			return nil, err
 		}
 	}
+	if p.retro {
+		a.guardarRegistro()
+	}
 	if err := p.abrirProcesso(c); err != nil {
 		if p.canal != nil {
 			p.canal.Close()
@@ -91,6 +94,7 @@ func (a *App) iniciar(c *exec.Cmd, s Sistema, j Jogo) (*partida, error) {
 	}
 	if p.retro {
 		go p.ouvir()
+		go a.vigiarVolume(p)
 		go a.vigiarPedidos(p)
 	}
 	return p, nil
@@ -146,9 +150,20 @@ func (a *App) vigiarPedidos(p *partida) {
 			a.mu.Lock()
 			a.pedidos++
 			a.verSaves = a.pedidos // cada pedido abre a lista de novo, mesmo que ela pareça aberta
+			pedido := a.pedidos
 			a.mu.Unlock()
 			a.log("saves: lista pedida")
-			go trazerFliperama(a, p.pid())
+			atualizarTela() // a tela monta a lista e chama mostrarSelecao
+			go func(n int) {
+				time.Sleep(1200 * time.Millisecond)
+				a.mu.Lock()
+				esperando := a.verSaves == n && a.selecao.pedido != n
+				a.mu.Unlock()
+				if esperando {
+					a.log("saves: a tela demorou")
+					trazerFliperama(a, p.pid())
+				}
+			}(pedido)
 		}
 		if s, ok := p.saveNovo(a.saves()); ok {
 			go a.avisar(p, s)
@@ -329,4 +344,39 @@ func (a *App) carregarSave(n string) error {
 	c.Dir = p.c.Dir
 	p.reabrir = c
 	return p.c.Process.Kill()
+}
+
+// selecao é a lista de saves que abre junto do botão "Meus saves", como um seletor.
+type selecao struct {
+	X, Topo, Base int // canto esquerdo, topo e base do botão, em pontos da tela
+	L, A          int // tamanho pedido pela tela
+	pedido        int
+}
+
+// mostrarSelecao é chamada pela tela quando a lista já está desenhada.
+func (a *App) mostrarSelecao(tam string) {
+	l, h, _ := strings.Cut(tam, ",")
+	p := a.partidaAtual()
+	if p == nil {
+		return
+	}
+	a.mu.Lock()
+	a.selecao.L, _ = strconv.Atoi(l)
+	a.selecao.A, _ = strconv.Atoi(h)
+	a.selecao.pedido = a.verSaves
+	a.mu.Unlock()
+	trazerFliperama(a, p.pid())
+}
+
+// lugar calcula onde a lista fica: embaixo do botão ou, se não couber, em cima dele.
+func (s selecao) lugar(lt, at int) (x, y, l, h int) {
+	const folga = 6
+	l, h = min(s.L, lt-2*folga), s.A
+	x = max(folga, min(s.X, lt-l-folga))
+	if baixo, cima := at-s.Base-2*folga, s.Topo-2*folga; h <= baixo || baixo >= cima {
+		return x, s.Base + folga, l, min(h, baixo)
+	} else {
+		h = min(h, cima)
+		return x, s.Topo - folga - h, l, h
+	}
 }
