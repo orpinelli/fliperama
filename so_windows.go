@@ -34,6 +34,35 @@ func aviso(t string) {
 	windows.MessageBox(0, m, c, windows.MB_OK|windows.MB_ICONWARNING)
 }
 
+// atalhoIniciar põe o Fliperama no Menu Iniciar: a pesquisa do Windows só encontra, e só guarda
+// em "Recentes", os programas que têm um atalho lá. Se o usuário apagar o atalho, ele não volta.
+func atalhoIniciar(a *App) {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	a.mu.Lock()
+	feito := a.dados.Atalho == exe
+	a.mu.Unlock()
+	if feito {
+		return
+	}
+	lnk := filepath.Join(os.Getenv("APPDATA"), "Microsoft", "Windows", "Start Menu", "Programs", "Fliperama.lnk")
+	c := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+		"$ErrorActionPreference='Stop'; $s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:FLI_LNK); $s.TargetPath=$env:FLI_EXE; $s.WorkingDirectory=$env:FLI_DIR; $s.Description='Meus jogos'; $s.Save()")
+	c.Env = append(os.Environ(), "FLI_LNK="+lnk, "FLI_EXE="+exe, "FLI_DIR="+filepath.Dir(exe))
+	esconderJanela(c)
+	if b, err := c.CombinedOutput(); err != nil {
+		a.log("atalho do Menu Iniciar: %v %.200s", err, b)
+		return
+	}
+	a.log("atalho criado no Menu Iniciar")
+	a.mu.Lock()
+	a.dados.Atalho = exe
+	a.salvar()
+	a.mu.Unlock()
+}
+
 func jaAberto() bool {
 	n, _ := windows.UTF16PtrFromString("Local\\FliperamaPessoal")
 	_, err := windows.CreateMutex(nil, false, n)
@@ -272,6 +301,7 @@ func janela(a *App, url string) {
 		return
 	}
 	a.log("janela aberta")
+	go atalhoIniciar(a)
 	defer w.Destroy()
 	hwndFliperama = uintptr(w.Window())
 	vigiarFechar(hwndFliperama, a.fecharJanela)

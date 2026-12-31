@@ -25,6 +25,8 @@ type Dados struct {
 	Segundos  map[string]int64 `json:"segundos"`
 	// teclas escolhidas pelo usuário: videogame (ou "atalhos"), botão, tecla
 	Teclas map[string]map[string]string `json:"teclas,omitempty"`
+	// programa que já ganhou um atalho no Menu Iniciar
+	Atalho string `json:"atalho,omitempty"`
 	// volume dos jogos, de 0 a 100; vazio vale 100
 	Volume *int `json:"volume,omitempty"`
 	// situação do núcleo próprio de DS neste computador
