@@ -93,7 +93,8 @@ func (a *App) opcoesNucleo(dir, sis string) error {
 	}
 	// uma tela grande e a outra ao lado; "Trocar telas" inverte as duas
 	quer := [][2]string{{"melonds_screen_layout1", "largescreen-top"}, {"melonds_screen_layout2", "largescreen-bottom"},
-		{"melonds_number_of_screen_layouts", "2"}, {"melonds_hybrid_ratio", "2"}, {"melonds_show_current_layout", "disabled"}}
+		{"melonds_number_of_screen_layouts", "2"}, {"melonds_hybrid_ratio", "2"}, {"melonds_show_current_layout", "disabled"},
+		{"melonds_mic_input", "blow"}} // o botão Microfone imita um sopro, sem ocupar o microfone de verdade
 	arq := filepath.Join(dir, "config", "melonDS DS", "melonDS DS.opt")
 	b, err := os.ReadFile(arq)
 	if err != nil && !os.IsNotExist(err) {

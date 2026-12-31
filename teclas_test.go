@@ -77,7 +77,7 @@ func TestOpcoesDS(t *testing.T) {
 	os.WriteFile(arq, []byte("melonds_screen_layout1 = \"top-bottom\"\r\nmelonds_touch_mode = \"auto\"\r\n"), 0o644)
 	a.opcoesNucleo(dir, "nds")
 	b, _ := os.ReadFile(arq)
-	if s := string(b); strings.Contains(s, "top-bottom") || !strings.Contains(s, "largescreen-top") || !strings.Contains(s, "melonds_touch_mode = \"auto\"") {
+	if s := string(b); strings.Contains(s, "top-bottom") || !strings.Contains(s, "largescreen-top") || !strings.Contains(s, "melonds_mic_input = \"blow\"") || !strings.Contains(s, "melonds_touch_mode = \"auto\"") {
 		t.Fatal(s)
 	}
 }

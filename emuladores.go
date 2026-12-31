@@ -458,6 +458,8 @@ func (a *App) configRetroarch(s Sistema) (string, error) {
 	if s.ID == "nds" { // o núcleo próprio já entrega o som no tempo certo ao acelerar
 		linhas = append(linhas, `fastforward_ratio = "4.000000"`, `audio_fastforward_speedup = "false"`)
 	}
+	// o RetroArch abre o microfone só para ele, e os outros programas ficam sem voz
+	linhas = append(linhas, `microphone_enable = "false"`)
 	// o Fliperama mostra o volume e os avisos; as mensagens do RetroArch ficariam por cima
 	linhas = append(linhas, fmt.Sprintf(`audio_volume = "%.6f"`, dbDoVolume(a.dados.volume())), `audio_mute_enable = "false"`,
 		`menu_enable_widgets = "false"`, `video_font_enable = "false"`)
