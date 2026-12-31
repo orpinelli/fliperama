@@ -87,13 +87,38 @@ func TestListaPorCimaDoJogo(t *testing.T) {
 				t.Fatalf("%s travou (jogo ocupado: %s)", nome, ocupado)
 			}
 		}
+		if !jogoNaFrente(pid) {
+			t.Error("o jogo está na frente e não foi percebido")
+		}
+		a.partida = &partida{sel: selecao{Topo: 1, Base: 40, L: 420, A: 290, centro: true}}
 		rapido("abrir a lista", func() { trazerFliperama(a, pid) })
 		if f := chamar("GetForegroundWindow"); f != hwndFliperama {
 			t.Errorf("a lista não ficou na frente (jogo ocupado: %s): %x, esperado %x", ocupado, f, hwndFliperama)
 		}
+		if jogoNaFrente(pid) {
+			t.Error("o jogo continuaria andando atrás da pergunta")
+		}
+		var r retangulo
+		medir := func() (int32, int32) {
+			user32.NewProc("GetWindowRect").Call(hwndFliperama, uintptr(unsafe.Pointer(&r)))
+			return r.Dir - r.Esq, r.Base - r.Topo
+		}
+		if l, al := medir(); l != 420 || al != 290 {
+			t.Errorf("tamanho da pergunta: %dx%d", l, al)
+		}
+		if lt := int32(chamar("GetSystemMetrics", 0)); r.Esq != (lt-420)/2 {
+			t.Errorf("a pergunta não ficou no meio: %+v", r)
+		}
+		rapido("escolher outro jogo", mostrarFliperama)
+		if l, al := medir(); l != 900 || al != 600 || chamar("GetForegroundWindow") != hwndFliperama {
+			t.Errorf("a janela inteira não apareceu: %dx%d", l, al)
+		}
 		rapido("voltar ao jogo", func() { trazerJogo(a, pid) })
 		if ocupado == "0s" && chamar("GetForegroundWindow") != jogo {
 			t.Error("o jogo não voltou para a frente")
+		}
+		if ocupado == "0s" && !jogoNaFrente(pid) {
+			t.Error("o jogo voltou e ficaria pausado")
 		}
 		c.Process.Kill()
 		c.Wait()

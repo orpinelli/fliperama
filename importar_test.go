@@ -165,6 +165,7 @@ func appTeste(t *testing.T) *App {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { a.logf.Close() })
 	return a
 }
 func (a *App) nomes() string {
@@ -267,6 +268,7 @@ func TestPastaNovos(t *testing.T) {
 	// queda no meio: volta para a entrada
 	poe(t, filepath.Join(a.dirReceber(), "e1", "orig", "Metroid.nes"), []byte("x"))
 	b, _ := novoApp(a.base)
+	defer b.logf.Close()
 	if _, err := os.Stat(filepath.Join(b.base, pastaNovos, "Metroid.nes")); err != nil {
 		t.Error(err)
 	}
