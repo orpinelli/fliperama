@@ -1,9 +1,10 @@
 # Núcleo de Nintendo DS com som em tempo real
 
 `melondsds.gz` é o [melonDS DS](https://github.com/JesseTG/melonds-ds) 1.4.0, de Jesse Talavera,
-baseado no [melonDS](https://github.com/melonDS-emu/melonDS), com duas mudanças: ao acelerar o jogo,
+baseado no [melonDS](https://github.com/melonDS-emu/melonDS), com três mudanças: ao acelerar o jogo,
 a música e os efeitos continuam na velocidade e no tom normais; e, na disposição de tela grande, a
-tela pequena fica embaixo, com o mapa do jogo e os Pokémon da região acima dela.
+tela pequena fica embaixo, com o mapa do jogo e os Pokémon da região acima dela; e, no Pokéathlon do
+Pokémon HeartGold modificado, a equipe do jogador compete sozinha.
 
 O núcleo é licenciado pela **GPL-3.0**. O código correspondente é o das versões abaixo com os dois
 arquivos `.patch` desta pasta:
@@ -26,6 +27,12 @@ próprio usuário (`mapa.go`). O núcleo só lê a memória do console, para mar
 mostrar quais Pokémon podem aparecer no mato, na caverna ou na água em volta dele.
 Ao passar o mouse sobre o mapa, o lugar apontado se acende e mostra o nome. No canto, o dia e a hora do jogo.
 No minigame Vira-Voltorb, as cartas 2 e 3 ainda viradas para baixo brilham em dourado.
+
+No Pokéathlon, o jogador escolhe a equipe e assiste (`core/autopilot.cpp`). Em cinco provas, a lógica
+que o jogo usa para os adversários passa a cuidar também da equipe do jogador; nas outras cinco, o
+núcleo lê as posições na memória e move uma caneta virtual. A equipe compete com os atributos no
+máximo, os adversários com os atributos no mínimo, e nenhum deles termina à frente. Tocar na tela
+devolve o controle por dois segundos. Só vale para o jogo com o mod; o original não é alterado.
 
 ## Como compilar
 

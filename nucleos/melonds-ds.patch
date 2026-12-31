@@ -1,16 +1,17 @@
 diff --git a/src/libretro/CMakeLists.txt b/src/libretro/CMakeLists.txt
-index d8b1062..6f41f05 100644
+index d8b1062..f6e1f76 100644
 --- a/src/libretro/CMakeLists.txt
 +++ b/src/libretro/CMakeLists.txt
-@@ -46,6 +46,7 @@ add_library(melondsds_libretro ${LIBRARY_TYPE}
+@@ -46,6 +46,8 @@ add_library(melondsds_libretro ${LIBRARY_TYPE}
      console/dsi.hpp
      constants.hpp
      core/core.cpp
 +    core/realtimesound.cpp
++    core/autopilot.cpp
      core/core.hpp
      core/tasks.cpp
      core/test.cpp
-@@ -98,6 +99,8 @@ add_library(melondsds_libretro ${LIBRARY_TYPE}
+@@ -98,6 +100,8 @@ add_library(melondsds_libretro ${LIBRARY_TYPE}
      PlatformOGLPrivate.h
      render/render.cpp
      render/render.hpp
@@ -19,19 +20,454 @@ index d8b1062..6f41f05 100644
      render/software.cpp
      render/software.hpp
      retro/dirent.cpp
+diff --git a/src/libretro/core/autopilot.cpp b/src/libretro/core/autopilot.cpp
+new file mode 100644
+index 0000000..35f8e52
+--- /dev/null
++++ b/src/libretro/core/autopilot.cpp
+@@ -0,0 +1,373 @@
++// Plays a game's minigames by itself. Added by Fliperama, https://github.com/orpinelli/fliperama
++// SPDX-License-Identifier: GPL-3.0-or-later
++#include "autopilot.hpp"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdlib>
++#include <cstring>
++
++#include <NDS.h>
++#include <NDSCart.h>
++
++using namespace melonDS;
++
++namespace {
++    bool InRam(u32 address, u32 size) noexcept {
++        return address >= 0x02000000 && address + size <= 0x02400000;
++    }
++
++    template<class T>
++    T Read(const NDS& nds, u32 address) noexcept {
++        T v {};
++        if (InRam(address, sizeof(T)))
++            memcpy(&v, nds.MainRAM + (address & 0x3FFFFF), sizeof(T));
++        return v;
++    }
++
++    u32 Read32(const NDS& nds, u32 address) noexcept { return Read<u32>(nds, address); }
++    u16 Read16(const NDS& nds, u32 address) noexcept { return Read<u16>(nds, address); }
++    u8 Read8(const NDS& nds, u32 address) noexcept { return Read<u8>(nds, address); }
++    int Fixed(const NDS& nds, u32 address) noexcept { return Read<s32>(nds, address) >> 12; }
++
++    // The competition's data (PokeathlonCourseData in pret/pokeheartgold)
++    constexpr u32 EVENT_DATA = 0x1E4, HUMANS = 0x1EE, STATE = 0x1E0, HEAP = 0x284, SHARED = 0x28C + 0xF0;
++    constexpr u32 STATS = 0x3F8, TEAM_SIZE = 0x7C, MON_SIZE = 0x28, SCORES = 0x5E0, SHOWN_SCORES = 0x5F0, LIMIT = 0x72A;
++
++    // Tables of functions: which one is in use tells what is on screen
++    enum State : u32 {
++        RULES = 0x0221A8E4,
++        HURDLES = 0x0221A90C, LAMPS = 0x0221A920, SNOW = 0x0221A858, RING = 0x0221A880, DISCS = 0x0221A8A8,
++        PENNANTS = 0x0221A8D0, RELAY = 0x0221A8F8, BLOCKS = 0x0221A830, CIRCLES = 0x0221A7F4, GOALS = 0x0221A81C,
++    };
++
++    bool IsEvent(u32 state) noexcept {
++        switch (state) {
++            case HURDLES: case LAMPS: case SNOW: case RING: case DISCS:
++            case PENNANTS: case RELAY: case BLOCKS: case CIRCLES: case GOALS:
++                return true;
++            default:
++                return false;
++        }
++    }
++
++    // In five events the game's logic for the three opponents takes over the player's team too:
++    // "how many humans?" becomes zero, and the memory set aside for three teams becomes enough for four.
++    struct Change { u32 At; u16 From, To; };
++    constexpr Change CHANGES[] = {
++        // Disc Catch
++        {0x22107F6, 0xF7D5, 0x2000}, {0x22107F8, 0xFA9D, 0x46C0}, {0x22107FE, 0x21C0, 0x21FC}, {0x2210806, 0x22C0, 0x22FC},
++        {0x221081C, 0x30BC, 0x30F8}, {0x2210822, 0x30BC, 0x30F8}, {0x221083C, 0x30BC, 0x30F8}, {0x221087E, 0x30BC, 0x30F8},
++        {0x22108B0, 0x30BC, 0x30F8},
++        // Ring Drop
++        {0x2219F82, 0xF7CB, 0x2000}, {0x2219F84, 0xFED7, 0x46C0}, {0x2219F8A, 0x2130, 0x213C}, {0x2219F92, 0x2230, 0x223C},
++        {0x2219FA8, 0x302C, 0x3038}, {0x2219FAE, 0x302C, 0x3038}, {0x2219FC8, 0x302C, 0x3038}, {0x2219FE8, 0x302C, 0x3038},
++        {0x2219FFE, 0x302C, 0x3038},
++        // Circle Push, Snow Throw and Goal Roll
++        {0x21F0226, 0xF7F5, 0x2000}, {0x21F0228, 0xFD85, 0x46C0}, {0x21F15B8, 0xF7F4, 0x2000}, {0x21F15BA, 0xFBBC, 0x46C0},
++        {0x220167E, 0xF7E4, 0x2000}, {0x2201680, 0xFB59, 0x46C0},
++        {0x2210DE0, 0xF7D4, 0x2000}, {0x2210DE2, 0xFFA8, 0x46C0},
++    };
++
++    int Between(int a, int b, u32 step, u32 steps) noexcept {
++        return a + (b - a) * static_cast<int>(step) / static_cast<int>(steps - 1);
++    }
++}
++
++void MelonDsDs::Autopilot::Forget() noexcept {
++    *this = {};
++}
++
++bool MelonDsDs::Autopilot::Find(const NDS& nds) noexcept {
++    // The competition's code shares its place in memory with the code of the overworld:
++    // if all of it is there, a competition is on
++    for (const Change& c : CHANGES) {
++        const u16 now = Read16(nds, c.At);
++        if (now != c.From && now != c.To)
++            return false;
++    }
++    const auto good = [&nds](u32 at) {
++        const u32 state = Read32(nds, at + STATE);
++        return Read32(nds, at + HEAP) == 0x5C && Read8(nds, at + HUMANS) == 1 && Read8(nds, at + LIMIT) == 3
++            && state >= 0x0221A000 && state < 0x0221E000;
++    };
++    if (_course && good(_course))
++        return true;
++    _course = 0;
++    if (_wait) {
++        _wait--;
++        return false;
++    }
++    _wait = 30;
++    for (u32 at = 0x02240000; at < 0x023E0000; at += 4) {
++        if (good(at)) {
++            _course = at;
++            return true;
++        }
++    }
++    return false;
++}
++
++void MelonDsDs::Autopilot::Patch(NDS& nds) noexcept {
++    for (const Change& c : CHANGES) {
++        if (Read16(nds, c.At) == c.From)
++            nds.ARM9Write16(c.At, c.To); // This way the recompiler knows that the code changed
++    }
++}
++
++void MelonDsDs::Autopilot::Strengthen(NDS& nds) noexcept {
++    for (u32 team = 0; team < 4; team++)
++        for (u32 mon = 0; mon < 3; mon++)
++            for (u32 stat = 0; stat < 5; stat++)
++                nds.MainRAM[(_course + STATS + team * TEAM_SIZE + mon * MON_SIZE + stat) & 0x3FFFFF] = team ? 0 : 4;
++}
++
++/// When an event ends, no opponent is ahead of the player's team.
++void MelonDsDs::Autopilot::KeepFirst(NDS& nds, bool lowerWins) noexcept {
++    for (u32 at : { _course + SCORES, _course + SHOWN_SCORES }) {
++        u32 mine = Read16(nds, at);
++        bool finished = false;
++        for (u32 team = 1; team < 4; team++)
++            finished |= Read16(nds, at + team * 4) != 0;
++        if (!finished)
++            continue;
++        const auto write = [&nds](u32 address, u16 v) { memcpy(nds.MainRAM + (address & 0x3FFFFF), &v, 2); };
++        if (mine == 0) {
++            if (lowerWins)
++                continue;
++            mine = 1;
++            write(at, 1);
++        }
++        for (u32 team = 1; team < 4; team++) {
++            const u32 theirs = Read16(nds, at + team * 4);
++            if (lowerWins ? theirs <= mine : theirs >= mine)
++                write(at + team * 4, lowerWins ? std::min(mine + 30 * team, 0xFFFFu) : mine > team ? mine - team : 0);
++        }
++    }
++}
++
++/// Jumps each hurdle, one tap per Pokémon.
++MelonDsDs::Autopilot::Point MelonDsDs::Autopilot::Hurdles(const NDS& nds, u32 game) noexcept {
++    if (_frame % 2)
++        return {};
++    const u32 track = Read32(nds, game + 0xD8);
++    for (u32 lane = 0; lane < 3; lane++) {
++        if (_jumped[lane] > _frame)
++            continue;
++        const u32 position = Read16(nds, game + 0xE0 + lane * 0x6C);
++        for (u32 ahead = 8; ahead < 40; ahead += 8) {
++            if (Read8(nds, track + 0x618 + lane * 512 + (position + ahead) / 8)) {
++                _jumped[lane] = _frame + 30;
++                return { lane == 0 ? 48 : lane == 1 ? 128 : 208, 128, true };
++            }
++        }
++    }
++    return {};
++}
++
++/// Pulls the Pokémon down one after the other, to throw them at the lamps.
++MelonDsDs::Autopilot::Point MelonDsDs::Autopilot::Lamps(const NDS& nds, u32 game) noexcept {
++    const u32 step = _frame % 10;
++    if (step == 0) {
++        const int x = std::clamp(Fixed(nds, game + 0x90 + (_frame / 10 % 3) * 0x38 + 0x1C), 8, 247);
++        _from = { x, 88, true };
++        _to = { x, 170, true };
++    }
++    return step < 6 ? Point { _from.X, Between(_from.Y, _to.Y, step, 6), _from.On } : Point {};
++}
++
++/// Hits the block on top, on its weak spot when it shows; a tired Pokémon gives its place.
++MelonDsDs::Autopilot::Point MelonDsDs::Autopilot::Blocks(const NDS& nds, u32 game) noexcept {
++    if (_frame % 4 >= 2)
++        return {};
++    if (_frame % 4 == 0) {
++        _to = {};
++        const u32 pile = Read32(nds, game + 0x40), stamina = Read32(nds, game + 0x4C);
++        const u32 left = Read32(nds, pile + 0x180) >> 4 & 15;
++        const u32 energy = Read32(nds, stamina + 0x34 + 4 * (Read32(nds, stamina + 0x40) & 3)) >> 18 & 0xFF;
++        if (energy < 60 && _frame - _switched > 240) {
++            _switched = _frame;
++            _to = { 28, 16, true };
++        }
++        else if (left) {
++            const u32 block = Read32(nds, pile + 0x150 + 4 * left);
++            const u32 sprite = Read32(nds, Read32(nds, block)), weak = Read32(nds, Read32(nds, block + 4));
++            if (weak && Read8(nds, weak + 0x34))
++                _to = { Fixed(nds, weak) & 0xFF, Fixed(nds, weak + 4) & 0xFF, true };
++            else if (sprite)
++                _to = { Fixed(nds, sprite) & 0xFF, std::max((Fixed(nds, sprite + 4) & 0xFF) - 3, 0), true };
++        }
++    }
++    return _to;
++}
++
++/// Runs without stopping, on the side of the track with fewer rocks ahead.
++MelonDsDs::Autopilot::Point MelonDsDs::Autopilot::Relay(const NDS& nds, u32 game) noexcept {
++    if (const u32 t = _frame % 420; t >= 414)
++        return t < 417 ? Point { 28, 10, true } : Point {};
++    const u32 step = _frame % 9;
++    if (step == 0) {
++        const int x = Read16(nds, _course + SHARED), y = Read8(nds, _course + SHARED + 8);
++        struct { int Ahead, Y, Size; } rocks[30];
++        int count = 0;
++        const u32 list = Read32(nds, game + 0x3DC) + 0x40;
++        for (u32 i = 0; i < 30; i++) {
++            const u32 at = list + i * 20;
++            if (!Read32(nds, at))
++                continue;
++            const int size = static_cast<int>(Read32(nds, at + 16));
++            const int ahead = (static_cast<int>(Read32(nds, at + 4)) - x) & 1023; // The track is a ring
++            if (ahead < 280 || ahead > 1024 - size - 8)
++                rocks[count++] = { ahead < 280 ? ahead : 0, static_cast<int>(Read32(nds, at + 8)), size };
++        }
++        int best = y;
++        float cost = 1e9f;
++        for (int lane = 34; lane < 150; lane += 8) {
++            float c = std::abs(lane - y) * 0.6f;
++            for (int i = 0; i < count; i++)
++                if (lane > rocks[i].Y - 14 && lane < rocks[i].Y + rocks[i].Size + 14)
++                    c += 400 - rocks[i].Ahead;
++            if (c < cost) {
++                cost = c;
++                best = lane;
++            }
++        }
++        int dx = 110, dy = std::clamp((best - y) * 3, -60, 60);
++        for (int i = 0; i < count; i++) {
++            if (rocks[i].Ahead < 40 && y > rocks[i].Y - 12 && y < rocks[i].Y + rocks[i].Size + 12) {
++                dx = 15; // Against a rock: only sideways
++                dy = best > y ? 70 : -70;
++            }
++        }
++        _from = { 80, 96, true };
++        _to = { 80 + dx, 96 + dy, true };
++    }
++    return step < 7 ? Point { Between(_from.X, _to.X, step, 7), Between(_from.Y, _to.Y, step, 7), _from.On } : Point {};
++}
++
++/// Collects the nearest flags and takes them home.
++MelonDsDs::Autopilot::Point MelonDsDs::Autopilot::Pennants(const NDS& nds, u32 game) noexcept {
++    const u32 shared = _course + SHARED, place = Read32(nds, shared);
++    const int x = place & 0x1FF, y = place >> 9 & 0x1FF;
++    struct { int X, Y; } flags[5];
++    for (u32 i = 0; i < 5; i++) {
++        const u32 now = Read32(nds, game + 0x5C8 + 4 * (Read16(nds, shared + 0x18 + 2 * i) & 31));
++        const int wasX = _flags[i] & 0xFFFF, wasY = _flags[i] >> 16;
++        if (now != _flags[i] && std::abs(wasX - x) < 26 && std::abs(wasY - y) < 30)
++            _carried++; // It was next to us and it's gone
++        _flags[i] = now;
++        flags[i] = { static_cast<int>(now & 0xFFFF), static_cast<int>(now >> 16) };
++    }
++    if (y > 404)
++        _carried = 0;
++
++    const u32 step = _frame % 8;
++    if (step == 0) {
++        _stuck = std::abs(x - _lastX) + std::abs(y - _lastY) < 4 ? _stuck + 1 : 0;
++        _lastX = x;
++        _lastY = y;
++        const bool home = _carried >= 6 || (_carried && _frame > 3250);
++        int goalX = 244, goalY = 460;
++        if (!home) {
++            int nearest = 1 << 30;
++            for (const auto& f : flags) {
++                const int d = (f.X - x) * (f.X - x) + (f.Y - y) * (f.Y - y);
++                if (d < nearest) {
++                    nearest = d;
++                    goalX = f.X;
++                    goalY = f.Y;
++                }
++            }
++        }
++        const float distance = std::max(std::hypot(float(goalX - x), float(goalY - y)), 1.0f);
++        float vx = (goalX - x) / distance, vy = (goalY - y) / distance;
++        for (u32 i = 0; i < 10; i++) {
++            const u32 rock = game + 0x46C + 16 * i;
++            if (!Read32(nds, rock))
++                continue;
++            const float rx = float(Read16(nds, rock + 12) - x), ry = float(Read16(nds, rock + 14) - y), d = std::max(std::hypot(rx, ry), 1.0f);
++            if (d < 60 && rx * vx + ry * vy > 0 && d < distance + 10) {
++                const float turn = (vx * ry - vy * rx < 0 ? 1.0f : -1.0f) * 1.6f * (60 - d) / 60, before = vx;
++                vx -= vy * turn;
++                vy += before * turn;
++            }
++        }
++        if (_stuck >= 2) {
++            _stuck = 0;
++            _detour = _frame + 24;
++            _side = -_side;
++        }
++        const float angle = std::atan2(vy, vx) + (_frame < _detour ? 1.6f * _side : 0.0f);
++        const float length = home ? 75.0f : std::min(75.0f, 25 + distance * 1.4f);
++        _from = { 128, 96, true };
++        _to = { static_cast<int>(128 + length * std::cos(angle)), static_cast<int>(96 + length * std::sin(angle)), true };
++    }
++    return step < 6 ? Point { Between(_from.X, _to.X, step, 6), Between(_from.Y, _to.Y, step, 6), _from.On } : Point {};
++}
++
++void MelonDsDs::Autopilot::Update(NDS& nds, bool playerTouching) noexcept {
++    if (!nds.GetNDSCart() || memcmp(nds.GetNDSCart()->GetHeader().GameCode, "IPKE", 4) != 0)
++        return;
++    if (Read16(nds, 0x020890A8) != 0x2000)
++        return; // Only in the modified game; the original one is left alone
++    if (!Find(nds)) {
++        if (_touching)
++            nds.ReleaseScreen();
++        _touching = false;
++        _state = 0;
++        return;
++    }
++
++    if (const u32 state = Read32(nds, _course + STATE); state != _state) {
++        const u32 course = _course, handsOff = _handsOff;
++        const bool touching = _touching;
++        *this = {};
++        _course = course;
++        _handsOff = handsOff;
++        _touching = touching;
++        _state = state;
++    }
++    else {
++        _frame++;
++    }
++
++    Strengthen(nds);
++    if (IsEvent(_state))
++        KeepFirst(nds, _state == HURDLES);
++    else
++        Patch(nds); // Never in the middle of an event: its memory was set aside for the old code
++
++    if (playerTouching)
++        _handsOff = 120;
++    else if (_handsOff)
++        _handsOff--;
++
++    Point pen;
++    const u32 game = Read32(nds, _course + EVENT_DATA);
++    if (!_handsOff) {
++        if (_state == RULES) {
++            if (_frame > 240 && _frame % 40 < 6) // Time to read, then START
++                pen = { 226, 170, true };
++        }
++        else if (!IsEvent(_state)) {
++            if (_frame % 40 >= 36)
++                nds.KeyInput &= ~1u; // A: moves the conversation forward
++        }
++        else if (InRam(game, 0x1000)) {
++            switch (_state) {
++                case HURDLES: pen = Hurdles(nds, game); break;
++                case LAMPS: pen = Lamps(nds, game); break;
++                case BLOCKS: pen = Blocks(nds, game); break;
++                case RELAY: pen = Relay(nds, game); break;
++                case PENNANTS: pen = Pennants(nds, game); break;
++                default: break; // The game itself plays the others
++            }
++        }
++    }
++
++    if (pen.On)
++        nds.TouchScreen(std::clamp(pen.X, 0, 255), std::clamp(pen.Y, 0, 191));
++    else if (_touching && !playerTouching)
++        nds.ReleaseScreen();
++    _touching = pen.On;
++}
+diff --git a/src/libretro/core/autopilot.hpp b/src/libretro/core/autopilot.hpp
+new file mode 100644
+index 0000000..85e03ed
+--- /dev/null
++++ b/src/libretro/core/autopilot.hpp
+@@ -0,0 +1,49 @@
++// Plays a game's minigames by itself. Added by Fliperama, https://github.com/orpinelli/fliperama
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include <array>
++#include <cstdint>
++
++namespace melonDS {
++    class NDS;
++}
++
++namespace MelonDsDs {
++    /// The Pokéathlon of Pokémon HeartGold: the player picks the team and watches it compete.
++    /// Some events are played by the game's own opponent logic, others with a virtual stylus.
++    /// Touching the screen hands the control back for a few seconds.
++    class Autopilot {
++    public:
++        /// Call before each frame, after the player's input was given to the console.
++        void Update(melonDS::NDS& nds, bool playerTouching) noexcept;
++        /// The console's memory was replaced: whatever was known about it is no longer valid.
++        void Forget() noexcept;
++
++    private:
++        struct Point { int X = 0, Y = 0; bool On = false; };
++        bool Find(const melonDS::NDS& nds) noexcept;
++        void Patch(melonDS::NDS& nds) noexcept;
++        void Strengthen(melonDS::NDS& nds) noexcept;
++        void KeepFirst(melonDS::NDS& nds, bool lowerWins) noexcept;
++        Point Hurdles(const melonDS::NDS& nds, uint32_t game) noexcept;
++        Point Lamps(const melonDS::NDS& nds, uint32_t game) noexcept;
++        Point Blocks(const melonDS::NDS& nds, uint32_t game) noexcept;
++        Point Relay(const melonDS::NDS& nds, uint32_t game) noexcept;
++        Point Pennants(const melonDS::NDS& nds, uint32_t game) noexcept;
++
++        uint32_t _course = 0;   // the competition in the game's memory, 0 if there's none
++        uint32_t _state = 0;    // what is on screen: an event, its rules, the results...
++        uint32_t _frame = 0;    // frames since it came up
++        uint32_t _wait = 0;     // frames until looking for the competition again
++        uint32_t _handsOff = 0; // frames left with the player in control
++        bool _touching = false;
++
++        // What each pilot remembers during an event
++        Point _from {}, _to {};
++        std::array<uint32_t, 3> _jumped {};
++        uint32_t _switched = 0, _detour = 0, _stuck = 0, _carried = 0;
++        int _side = 1, _lastX = 0, _lastY = 0;
++        std::array<uint32_t, 5> _flags {};
++    };
++}
 diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
-index df32f07..aef46fc 100644
+index df32f07..95c99a3 100644
 --- a/src/libretro/core/core.cpp
 +++ b/src/libretro/core/core.cpp
-@@ -255,6 +255,7 @@ void MelonDsDs::CoreState::Run() noexcept {
+@@ -255,6 +255,8 @@ void MelonDsDs::CoreState::Run() noexcept {
              // which is then drawn to the screen by _renderState.Render
              {
                  ZoneScopedN("NDS::RunFrame");
 +                _realTimeSound.Update(nds);
++                _autopilot.Update(nds, _inputState.IsTouching());
                  nds.RunFrame();
              }
  
-@@ -1019,6 +1020,9 @@ bool MelonDsDs::CoreState::Serialize(std::span<std::byte> data) const noexcept {
+@@ -1019,6 +1021,9 @@ bool MelonDsDs::CoreState::Serialize(std::span<std::byte> data) const noexcept {
          return false;
      }
  
@@ -41,31 +477,34 @@ index df32f07..aef46fc 100644
      if (_savestateSize) {
          // If we know how big the savestate for this game should be...
          melonDS::Savestate state(data.data(), data.size(), true);
-@@ -1041,6 +1045,7 @@ bool MelonDsDs::CoreState::Serialize(std::span<std::byte> data) const noexcept {
+@@ -1041,6 +1046,8 @@ bool MelonDsDs::CoreState::Serialize(std::span<std::byte> data) const noexcept {
  }
  
  bool MelonDsDs::CoreState::Unserialize(std::span<const std::byte> data) noexcept {
 +    _realTimeSound.Forget();
++    _autopilot.Forget();
      ZoneScopedN(TracyFunction);
      if (_messageScreen)
          return false;
 diff --git a/src/libretro/core/core.hpp b/src/libretro/core/core.hpp
-index bb52319..458149d 100644
+index bb52319..6b58f7f 100644
 --- a/src/libretro/core/core.hpp
 +++ b/src/libretro/core/core.hpp
-@@ -35,6 +35,7 @@
+@@ -35,6 +35,8 @@
  #include "../sram.hpp"
  #include "net/net.hpp"
  #include "net/mp.hpp"
++#include "autopilot.hpp"
 +#include "realtimesound.hpp"
  #include "std/span.hpp"
  
  struct retro_game_info;
-@@ -169,6 +170,7 @@ namespace MelonDsDs {
+@@ -169,6 +171,8 @@ namespace MelonDsDs {
          CoreOptionVisibility _optionVisibility {};
          ScreenLayoutData _screenLayout {};
          InputState _inputState {};
 +        RealTimeSound _realTimeSound {};
++        Autopilot _autopilot {};
          MicrophoneState _micState {};
          RenderStateWrapper _renderState {};
          MpState _mpState {};
