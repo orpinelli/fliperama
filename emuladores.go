@@ -360,6 +360,7 @@ func (a *App) comando(s Sistema, j Jogo) (*exec.Cmd, error) {
 	var args []string
 	switch e.ID {
 	case "retroarch":
+		a.atualizarSaves(s, jogo)
 		nuc := filepath.Join(dir, "cores", s.Nucleo+"_libretro.dll")
 		if _, err := os.Stat(nuc); err != nil {
 			return nil, errors.New("Falta o suporte a " + s.Nome + ". Em Emuladores, clique em Completar.")
