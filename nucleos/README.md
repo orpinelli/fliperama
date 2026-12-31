@@ -1,8 +1,9 @@
 # Núcleo de Nintendo DS com som em tempo real
 
 `melondsds.gz` é o [melonDS DS](https://github.com/JesseTG/melonds-ds) 1.4.0, de Jesse Talavera,
-baseado no [melonDS](https://github.com/melonDS-emu/melonDS), com uma mudança: ao acelerar o jogo,
-a música e os efeitos continuam na velocidade e no tom normais.
+baseado no [melonDS](https://github.com/melonDS-emu/melonDS), com duas mudanças: ao acelerar o jogo,
+a música e os efeitos continuam na velocidade e no tom normais; e, na disposição de tela grande, a
+tela pequena fica embaixo, com o mapa do jogo acima dela.
 
 O núcleo é licenciado pela **GPL-3.0**. O código correspondente é o das versões abaixo com os dois
 arquivos `.patch` desta pasta:
@@ -19,6 +20,9 @@ relógio de 192 vezes por segundo guardado na memória do console. Durante a ace
 atrasa esse relógio e o circuito de som na mesma proporção em que o jogo acelera, conforme a
 velocidade realmente alcançada. Jogos que controlam o som de outra forma não são alterados. Os
 saves feitos durante a aceleração guardam o relógio normal.
+
+O mapa existe para o Pokémon HeartGold. O Fliperama tira o desenho, os nomes e as cidades da ROM do
+próprio usuário (`mapa.go`), e o núcleo só lê a memória do console para marcar onde o jogador está.
 
 ## Como compilar
 

@@ -1,5 +1,5 @@
 diff --git a/src/libretro/CMakeLists.txt b/src/libretro/CMakeLists.txt
-index d8b1062..62c2ca0 100644
+index d8b1062..6f41f05 100644
 --- a/src/libretro/CMakeLists.txt
 +++ b/src/libretro/CMakeLists.txt
 @@ -46,6 +46,7 @@ add_library(melondsds_libretro ${LIBRARY_TYPE}
@@ -10,6 +10,15 @@ index d8b1062..62c2ca0 100644
      core/core.hpp
      core/tasks.cpp
      core/test.cpp
+@@ -98,6 +99,8 @@ add_library(melondsds_libretro ${LIBRARY_TYPE}
+     PlatformOGLPrivate.h
+     render/render.cpp
+     render/render.hpp
++    render/gamemap.cpp
++    render/gamemap.hpp
+     render/software.cpp
+     render/software.hpp
+     retro/dirent.cpp
 diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
 index df32f07..aef46fc 100644
 --- a/src/libretro/core/core.cpp
@@ -274,3 +283,379 @@ index 0000000..f1c3aab
 +        std::array<std::chrono::steady_clock::time_point, 48> _times {};
 +    };
 +}
+diff --git a/src/libretro/render/gamemap.cpp b/src/libretro/render/gamemap.cpp
+new file mode 100644
+index 0000000..33523b2
+--- /dev/null
++++ b/src/libretro/render/gamemap.cpp
+@@ -0,0 +1,274 @@
++// A game's own map, always on screen. Added by Fliperama, https://github.com/orpinelli/fliperama
++// SPDX-License-Identifier: GPL-3.0-or-later
++#include "gamemap.hpp"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstring>
++
++#include <NDS.h>
++#include <NDSCart.h>
++
++#include "../environment.hpp"
++
++using namespace melonDS;
++
++namespace {
++    // File: "FLMAPA01", game code, addresses, then four sections (offsets in the header)
++    struct Header {
++        char Magic[8];
++        char Game[4];
++        u32 Field;     // pointer to the game's field system
++        u32 Save;      // pointer to the save data
++        u32 Maps;      // table of map headers
++        u32 MapCount;
++        u32 AtlasAt;   // 512x512 pixels, XRGB8888: the map and the pieces that go over it
++        u32 TownsAt;   // rows of 14 bytes
++        u32 TownCount;
++        u32 PlacesAt;  // rows of 16 bytes
++        u32 PlaceCount;
++        u32 NamesAt;   // 256 x { offset, width }, then 16 rows of 1 byte per pixel each
++    };
++    static_assert(sizeof(Header) == 52);
++
++    constexpr unsigned ATLAS = 512, CELL = 8, MAP_CELLS_X = 47, MAP_CELLS_Y = 20;
++    constexpr unsigned MAP_WIDTH = MAP_CELLS_X * CELL, MAP_HEIGHT = MAP_CELLS_Y * CELL;
++    constexpr unsigned BAND = MelonDsDs::GameMap::HEIGHT - MAP_HEIGHT;
++    constexpr u32 BACKGROUND = 0xFF17131F, WHITE = 0xFFF6F0E4, RED = 0xFFE0143C, DARK = 0xFF1A1020;
++    // How many columns of the map the game shows: Johto, then Indigo Plateau, then all of Kanto
++    constexpr unsigned COLUMNS[] = { 27, 30, MAP_CELLS_X };
++
++    bool InRam(u32 address, u32 size) noexcept {
++        return address >= 0x02000000 && address + size <= 0x02400000 && !(address & 3);
++    }
++
++    u32 Read32(const NDS& nds, u32 address) noexcept {
++        u32 v = 0;
++        if (InRam(address & ~3u, 4))
++            memcpy(&v, nds.MainRAM + (address & 0x3FFFFC), 4);
++        return v;
++    }
++
++    u8 Read8(const NDS& nds, u32 address) noexcept {
++        return Read32(nds, address) >> ((address & 3) * 8);
++    }
++
++    /// Address of one block of the save, 0 if there's no save in memory yet
++    u32 SaveBlock(const NDS& nds, const Header& h, u32 id) noexcept {
++        const u32 save = Read32(nds, h.Save);
++        if (!InRam(save, 0x23300))
++            return 0;
++        const u32 entry = save + 0x23014 + id * 16;
++        const u32 offset = Read32(nds, entry + 8);
++        return Read32(nds, entry) == id && offset < 0x23000 ? save + 16 + offset : 0;
++    }
++
++    unsigned MapLevel(const NDS& nds, const Header& h) noexcept {
++        const u32 gear = SaveBlock(nds, h, 34);
++        return gear ? std::min((Read32(nds, gear + 4) >> 27) & 3, 2u) : 0;
++    }
++}
++
++void MelonDsDs::GameMap::Load(const NDS& nds) noexcept {
++    _loaded = true;
++    const auto path = retro::get_system_path("fliperama-mapa.bin");
++    if (!path || !nds.GetNDSCart())
++        return;
++    FILE* f = fopen(path->c_str(), "rb");
++    if (!f)
++        return;
++    fseek(f, 0, SEEK_END);
++    const long size = ftell(f);
++    fseek(f, 0, SEEK_SET);
++    if (size > static_cast<long>(sizeof(Header)) && size < (8 << 20)) {
++        _file.resize(size);
++        if (fread(_file.data(), 1, size, f) != static_cast<size_t>(size))
++            _file.clear();
++    }
++    fclose(f);
++    if (_file.empty())
++        return;
++
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const u64 total = _file.size();
++    const bool good = memcmp(h.Magic, "FLMAPA01", 8) == 0
++        && memcmp(h.Game, nds.GetNDSCart()->GetHeader().GameCode, 4) == 0
++        && h.TownCount < 256 && h.PlaceCount < 1024 && !(h.AtlasAt & 3) && !(h.NamesAt & 3)
++        && u64(h.AtlasAt) + ATLAS * ATLAS * 4 <= total && u64(h.TownsAt) + h.TownCount * 14 <= total
++        && u64(h.PlacesAt) + h.PlaceCount * 16 <= total && u64(h.NamesAt) + 256 * 8 <= total;
++    if (!good)
++        _file.clear();
++}
++
++/// Where is the player? Indoors and in caves, the answer is the place on the world map
++/// where the game itself would put them. Keeps the last answer while there's none.
++void MelonDsDs::GameMap::Locate(const NDS& nds) noexcept {
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const u32 field = Read32(nds, h.Field);
++    const u32 local = SaveBlock(nds, h, 5);
++    if (!local || !InRam(field, 0x100) || Read32(nds, field + 0x20) != local)
++        return; // The position lives in the save; the game must be pointing to it
++
++    const u32 mapId = Read32(nds, local);
++    if (mapId == 0 || mapId >= h.MapCount)
++        return;
++    const u32 map = h.Maps + mapId * 24;
++    u32 x = Read32(nds, local + 8), y = Read32(nds, local + 12), facing = Read32(nds, local + 16);
++
++    // The save only follows the player when leaving the map; until then, ask the character
++    const u32 player = Read32(nds, field + 0x40);
++    const u32 object = InRam(player, 0x40) ? Read32(nds, player + 0x30) : 0;
++    const bool live = InRam(object, 0x100) && Read32(nds, object + 8) == 0xFF;
++    if (live)
++        facing = Read32(nds, object + 0x28);
++
++    if ((Read32(nds, map + 4) & 0xFFFF) == 0) {
++        // Outdoors, on the world map
++        if (live) {
++            x = Read32(nds, object + 0x64);
++            y = Read32(nds, object + 0x6C);
++        }
++    }
++    else {
++        const u32 bits = Read32(nds, map) >> 16;
++        const u32 worldX = (bits >> 4) & 63, worldY = (bits >> 10) & 63;
++        if (worldX || worldY) {
++            x = worldX * 32 + 16;
++            y = worldY * 32 + 16;
++        }
++        else {
++            x = Read32(nds, local + 80 + 8);
++            y = Read32(nds, local + 80 + 12);
++        }
++    }
++    if (x >= MAP_CELLS_X * 32 || y >= (MAP_CELLS_Y - 2) * 32)
++        return;
++    _mapId = mapId;
++    _x = x;
++    _y = y;
++    _facing = facing & 3;
++    _known = true;
++}
++
++/// The same choices the game makes when it opens its map: hides what the player hasn't
++/// reached, grays out the towns they haven't visited, highlights where they are.
++void MelonDsDs::GameMap::Compose(const NDS& nds) noexcept {
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const auto* atlas = reinterpret_cast<const u32*>(_file.data() + h.AtlasAt);
++    _image.resize(MAP_WIDTH * MAP_HEIGHT);
++
++    const auto copy = [&](int dx, int dy, unsigned w, unsigned height, unsigned sx, unsigned sy, bool over) {
++        const u32 clear = atlas[ATLAS * ATLAS - 1]; // The last tile is blank
++        for (unsigned y = 0; y < height * CELL; ++y) {
++            for (unsigned x = 0; x < w * CELL; ++x) {
++                const int tx = dx * int(CELL) + int(x), ty = dy * int(CELL) + int(y);
++                const unsigned fx = sx * CELL + x, fy = sy * CELL + y;
++                if (tx < 0 || ty < 0 || tx >= int(MAP_WIDTH) || ty >= int(MAP_HEIGHT) || fx >= ATLAS || fy >= ATLAS)
++                    continue;
++                const u32 pixel = atlas[fy * ATLAS + fx];
++                if (!over || pixel != clear)
++                    _image[ty * MAP_WIDTH + tx] = pixel;
++            }
++        }
++    };
++
++    const unsigned level = MapLevel(nds, h);
++    copy(0, 0, MAP_CELLS_X, MAP_CELLS_Y, 0, 0, false);
++    if (level == 0)
++        copy(22, 0, 6, 20, 48, 0, false);
++    else if (level == 1)
++        copy(29, 0, 3, 20, 54, 0, false);
++
++    if (const u32 flags = SaveBlock(nds, h, 4)) {
++        const auto visited = [&](u32 town) {
++            const u32 flag = 0x9B0 + town;
++            return (Read8(nds, flags + 0x170 * 2 + flag / 8) >> (flag % 8)) & 1;
++        };
++        for (u32 i = 0; i < h.TownCount; ++i) {
++            const u8* t = _file.data() + h.TownsAt + i * 14;
++            if (t[5] == 0xFF || visited(t[4]))
++                continue;
++            if (t[5] == 14) // Cianwood shares its piece with the Safari Zone
++                copy(1, 9, 5, 6, 48, 27, false);
++            else
++                copy(t[6] - (t[12] & 15), t[7] - (t[12] >> 4) + 2, t[11] & 15, t[11] >> 4, t[8], t[9], false);
++        }
++    }
++
++    const unsigned cx = _x / 32, cy = _y / 32 + 2;
++    const u8* places = _file.data() + h.PlacesAt;
++    int here = -1;
++    for (u32 i = 0; i < h.PlaceCount && here < 0; ++i) {
++        const u8* p = places + i * 16;
++        if (cx >= p[2] && cy >= p[3] && cx < p[2] + (p[4] & 15u) && cy < p[3] + (p[4] >> 4u))
++            here = p[0] | p[1] << 8;
++    }
++    for (u32 i = 0; i < h.PlaceCount && here >= 0; ++i) {
++        const u8* p = places + i * 16;
++        if ((p[0] | p[1] << 8) != here)
++            continue;
++        const int inset = p[14] * p[15] >= 9 ? 1 : 0;
++        copy(p[2] - inset, p[3] - inset, p[14], p[15], p[12], p[13], true);
++    }
++}
++
++void MelonDsDs::GameMap::Draw(const NDS& nds, uint32_t* dst, size_t stride) noexcept {
++    if (!_loaded)
++        Load(nds);
++    if (_file.empty())
++        return;
++
++    if (_frame % 4 == 0)
++        Locate(nds);
++    if (!_known)
++        return;
++    if (_frame % 32 == 0 || _image.empty())
++        Compose(nds);
++    ++_frame;
++
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const auto put = [&](int x, int y, u32 color) {
++        if (x >= 0 && y >= 0 && x < int(WIDTH) && y < int(HEIGHT))
++            dst[y * stride + x] = color;
++    };
++    for (unsigned y = 0; y < HEIGHT; ++y)
++        std::fill_n(dst + y * stride, WIDTH, BACKGROUND);
++
++    // The name of the place, centered above the map
++    const u32 mapsec = Read32(nds, h.Maps + _mapId * 24 + 16) >> 16 & 0xFF;
++    const auto* name = reinterpret_cast<const u32*>(_file.data() + h.NamesAt) + mapsec * 2;
++    if (name[1] > 0 && name[1] <= WIDTH && u64(name[0]) + name[1] * 16 <= _file.size()) {
++        const u8* pixels = _file.data() + name[0];
++        for (unsigned y = 0; y < 16; ++y)
++            for (unsigned x = 0; x < name[1]; ++x)
++                if (pixels[y * name[1] + x])
++                    put((WIDTH - name[1]) / 2 + x, (BAND - 16) / 2 + y, WHITE);
++    }
++
++    const int px = _x / 4, py = _y / 4 + 2 * CELL;
++    const int columns = COLUMNS[MapLevel(nds, h)] * CELL, shown = std::min<int>(columns, WIDTH);
++    const int left = (int(WIDTH) - shown) / 2;
++    const int scroll = std::clamp(px - shown / 2, 0, columns - shown);
++    for (unsigned y = 0; y < MAP_HEIGHT; ++y)
++        memcpy(dst + (BAND + y) * stride + left, &_image[y * MAP_WIDTH + scroll], shown * 4);
++
++    // The player: an arrow that points where they're looking (up, down, left, right)
++    const bool blink = _frame / 24 % 2;
++    for (int v = -9; v <= 9; ++v) {
++        for (int u = -9; u <= 9; ++u) {
++            const int along = _facing == 0 ? -v : _facing == 1 ? v : _facing == 2 ? -u : u;
++            const int side = std::abs(_facing < 2 ? u : v);
++            // Three nested arrowheads: a dark edge, a light one and the red inside
++            const auto inside = [&](int grow) {
++                return along >= -4 - grow && 5 * side <= 3 * (5 - along) + grow * 6;
++            };
++            const int x = left + px - scroll + u, y = int(BAND) + py + v;
++            if (inside(0))
++                put(x, y, blink ? WHITE : RED);
++            else if (inside(1))
++                put(x, y, blink ? RED : WHITE);
++            else if (inside(2))
++                put(x, y, DARK);
++        }
++    }
++}
+diff --git a/src/libretro/render/gamemap.hpp b/src/libretro/render/gamemap.hpp
+new file mode 100644
+index 0000000..3539856
+--- /dev/null
++++ b/src/libretro/render/gamemap.hpp
+@@ -0,0 +1,40 @@
++// A game's own map, always on screen. Added by Fliperama, https://github.com/orpinelli/fliperama
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++namespace melonDS {
++    class NDS;
++}
++
++namespace MelonDsDs {
++    /// Fills the blank space above the small screen in the Largescreen layouts with the map
++    /// of the running game and the player's position in it. The frontend prepares the map
++    /// from the user's ROM and leaves it in the system directory (see mapa.go in Fliperama).
++    /// It only reads the console's memory, never changes it.
++    class GameMap {
++    public:
++        static constexpr unsigned WIDTH = 256;
++        static constexpr unsigned HEIGHT = 192;
++
++        /// Draws WIDTH x HEIGHT pixels. Does nothing if this game has no map.
++        void Draw(const melonDS::NDS& nds, uint32_t* dst, size_t stride) noexcept;
++
++    private:
++        void Load(const melonDS::NDS& nds) noexcept;
++        void Locate(const melonDS::NDS& nds) noexcept;
++        void Compose(const melonDS::NDS& nds) noexcept;
++
++        std::vector<uint8_t> _file {};
++        std::vector<uint32_t> _image {}; ///< The map as this save should see it, without the player
++        bool _loaded = false;
++        bool _known = false; ///< Is there a position to show?
++        uint32_t _mapId = 0;
++        uint32_t _x = 0, _y = 0; ///< In steps, on the world map
++        uint32_t _facing = 0;
++        unsigned _frame = 0;
++    };
++}
+diff --git a/src/libretro/render/software.cpp b/src/libretro/render/software.cpp
+index 0884b70..e1c13a0 100644
+--- a/src/libretro/render/software.cpp
++++ b/src/libretro/render/software.cpp
+@@ -89,6 +89,11 @@ void MelonDsDs::SoftwareRenderState::Render(
+         screenLayout
+     );
+ 
++    if (screenLayout.HybridRatio() >= 2 &&
++        (screenLayout.Layout() == ScreenLayout::LargescreenTop || screenLayout.Layout() == ScreenLayout::LargescreenBottom)) {
++        gameMap.Draw(nds, &buffer[uvec2(NDS_SCREEN_WIDTH * screenLayout.HybridRatio(), 0)], buffer.Width());
++    }
++
+     if (!nds.IsLidClosed() && inputState.CursorVisible()) {
+         DrawCursor(inputState, config, screenLayout);
+     }
+diff --git a/src/libretro/render/software.hpp b/src/libretro/render/software.hpp
+index c08c753..64aabc6 100644
+--- a/src/libretro/render/software.hpp
++++ b/src/libretro/render/software.hpp
+@@ -25,6 +25,7 @@
+ 
+ #include "buffer.hpp"
+ #include "render.hpp"
++#include "gamemap.hpp"
+ #include "screenlayout.hpp"
+ #include "retro/scaler.hpp"
+ 
+@@ -74,6 +75,7 @@ namespace MelonDsDs {
+         retro::Scaler hybridScaler;
+         PixelBuffer secondaryScaleBuffer;
+         retro::Scaler secondaryScaleScaler;
++        GameMap gameMap;
+     };
+ }
+ 
+diff --git a/src/libretro/screenlayout.cpp b/src/libretro/screenlayout.cpp
+index fb727c9..a38f168 100644
+--- a/src/libretro/screenlayout.cpp
++++ b/src/libretro/screenlayout.cpp
+@@ -100,7 +100,8 @@ constexpr mat3 EastMatrix(unsigned resolutionScale) noexcept {
+ constexpr mat3 LargescreenEastMatrix(unsigned resolutionScale, unsigned hybridRatio) noexcept {
+     using namespace MelonDsDs;
+     return math::ts<float>(
+-        vec2(resolutionScale * hybridRatio * NDS_SCREEN_WIDTH, (resolutionScale * NDS_SCREEN_HEIGHT * (hybridRatio - 1)) / 2.0),
++        // Fliperama: at the bottom, to leave the space above it for the game's map
++        vec2(resolutionScale * hybridRatio * NDS_SCREEN_WIDTH, resolutionScale * NDS_SCREEN_HEIGHT * (hybridRatio - 1)),
+         vec2(resolutionScale)
+     );
+ }
