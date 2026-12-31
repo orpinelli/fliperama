@@ -51,9 +51,10 @@ func (a *App) prepararMundo(rom string) {
 }
 
 const (
-	passoGrande  = 8 // pontos por passo no mapa ampliado; no comum, metade
+	passoMundo   = 16 // pontos por passo no maior tamanho, o do próprio jogo
+	tamanhos     = 3  // cada um com a metade do anterior
 	ladoLadrilho = 32
-	versaoMundo  = 1 // muda quando o desenho ou o guia mudarem
+	versaoMundo  = 2 // muda quando o desenho ou o guia mudarem
 )
 
 // mundoDaROM monta o arquivo. Devolve nil se o jogo não for o esperado ou se jaTem disser que não é
@@ -86,7 +87,7 @@ func mundoDaROM(caminho string, jaTem func(marca []byte) bool) (saida []byte, er
 	for _, b := range [][]byte{m.terreno, m.predios, g.l.textos, g.encontros, g.arvores, g.precos, prog[0xF0000:]} {
 		soma.Write(b)
 	}
-	marca := append([]byte("FLMUND01IPKE"), soma.Sum(nil)...)
+	marca := append([]byte("FLMUND02IPKE"), soma.Sum(nil)...)
 	if jaTem != nil && jaTem(marca) {
 		return nil, nil
 	}
@@ -96,19 +97,21 @@ func mundoDaROM(caminho string, jaTem func(marca []byte) bool) (saida []byte, er
 	}
 	// cenas: o mundo, no mapa 0, e os lugares que têm um mapa só deles
 	var cenas, indices bytes.Buffer
-	d := &deposito{unicos: map[ladrilho]uint16{}}
+	d := &deposito{unicos: map[ladrilho]uint32{}}
 	cena := func(mapa int) error {
 		fundo := coresGuia[corFundo]
 		if mapa != 0 {
 			fundo = 0xFF000000 // como o próprio jogo em volta das cavernas
 		}
-		grande, pequeno, err := m.ladrilhos(d, fundo)
+		mapas, err := m.ladrilhos(d, fundo)
 		if err != nil {
 			return err
 		}
-		binary.Write(&cenas, binary.LittleEndian, []uint32{uint32(mapa), uint32(m.l), uint32(m.a), uint32(indices.Len()), uint32(indices.Len() + len(grande))})
-		indices.Write(grande)
-		indices.Write(pequeno)
+		binary.Write(&cenas, binary.LittleEndian, []uint32{uint32(mapa), uint32(m.l), uint32(m.a)})
+		for _, x := range mapas {
+			binary.Write(&cenas, binary.LittleEndian, uint32(indices.Len()))
+			indices.Write(x)
+		}
 		return nil
 	}
 	if err = cena(0); err != nil {
@@ -150,11 +153,15 @@ func mundoDaROM(caminho string, jaTem func(marca []byte) bool) (saida []byte, er
 			desenhos.Write(b)
 		}
 	}
-	const tamCab = 32 + 14*4
+	herois, err := desenhoDosHerois(r)
+	if err != nil {
+		return nil, err
+	}
+	const tamCab = 32 + 15*4
 	pos := uint32(tamCab)
 	secao := func(n int) uint32 { x := pos; pos += uint32(n+3) &^ 3; return x }
-	partes := [][]byte{paleta, lugares.Bytes(), paginas.Bytes(), desenhos.Bytes(), cenas.Bytes(), indices.Bytes(), d.pontos.Bytes()}
-	campos := []uint32{passoGrande, uint32(cenas.Len() / 20), larguraGuia, alturaGuia, uint32(nLug), uint32(nPaginas), uint32(len(d.unicos))}
+	partes := [][]byte{paleta, lugares.Bytes(), paginas.Bytes(), desenhos.Bytes(), cenas.Bytes(), indices.Bytes(), d.pontos.Bytes(), herois}
+	campos := []uint32{passoMundo, uint32(cenas.Len() / 24), larguraGuia, alturaGuia, uint32(nLug), uint32(nPaginas), uint32(len(d.unicos))}
 	for _, x := range partes {
 		campos = append(campos, secao(len(x)))
 	}
@@ -175,35 +182,31 @@ type ladrilho [ladoLadrilho * ladoLadrilho]uint16
 
 // deposito guarda uma vez só os quadrados que se repetem.
 type deposito struct {
-	unicos map[ladrilho]uint16
+	unicos map[ladrilho]uint32
 	pontos bytes.Buffer
 }
 
-func (d *deposito) guardar(l ladrilho) (uint16, error) {
+func (d *deposito) guardar(l ladrilho) uint32 {
 	if k, ok := d.unicos[l]; ok {
-		return k, nil
+		return k
 	}
-	if len(d.unicos) > 65000 {
-		return 0, errors.New("mapa grande demais")
-	}
-	k := uint16(len(d.unicos))
+	k := uint32(len(d.unicos))
 	d.unicos[l] = k
 	binary.Write(&d.pontos, binary.LittleEndian, l[:])
-	return k, nil
+	return k
 }
 
-// ladrilhos desenha o mundo nos dois tamanhos e o divide em quadrados de 32x32 pontos (RGB565).
-func (m *mundo) ladrilhos(d *deposito, fundo uint32) (grande, pequeno []byte, err error) {
+// ladrilhos desenha o mundo em cada tamanho e o divide em quadrados de 32x32 pontos (RGB565).
+func (m *mundo) ladrilhos(d *deposito, fundo uint32) (mapas [tamanhos][]byte, err error) {
 	n := m.l * m.a
 	formas := make([][]triangulo, n)
 	for i := range formas {
 		if formas[i], err = m.bloco(i); err != nil {
-			return nil, nil, err
+			return mapas, err
 		}
 	}
-	// cada bloco é desenhado com o dobro da definição e reduzido
-	const pg, pp = passoGrande * 32, passoGrande * 16
-	blocosG, blocosP := make([][]uint16, n), make([][]uint16, n)
+	const lado = passoMundo * 32
+	prontos := make([][tamanhos][]uint16, n)
 	// no meio das florestas e do mar, os blocos são todos iguais: desenha um de cada
 	igual, primeiro := map[string]int{}, make([]int, n)
 	for i := range formas {
@@ -238,7 +241,7 @@ func (m *mundo) ladrilhos(d *deposito, fundo uint32) (grande, pequeno []byte, er
 					}
 				}()
 				x, z := i%m.l, i/m.l
-				t := novaTela(pg*2, pg*2)
+				t := novaTela(lado, lado)
 				for q := range t.cor {
 					t.cor[q] = fundo
 				}
@@ -247,12 +250,14 @@ func (m *mundo) ladrilhos(d *deposito, fundo uint32) (grande, pequeno []byte, er
 					for dx := -1; dx <= 1; dx++ {
 						if a, b := x+dx, z+dz; a >= 0 && a < m.l && b >= 0 && b < m.a && formas[b*m.l+a] != nil {
 							tem = tem || dx == 0 && dz == 0
-							t.pintar(formas[b*m.l+a], float64(x*32), float64(z*32), passoGrande*2)
+							t.pintar(formas[b*m.l+a], float64(x*32), float64(z*32), passoMundo)
 						}
 					}
 				}
 				if tem {
-					blocosG[i], blocosP[i] = t.reduzir(2), t.reduzir(4)
+					for k := range prontos[i] {
+						prontos[i][k] = t.reduzir(1 << k)
+					}
 				}
 			}
 			for i := range fila {
@@ -269,41 +274,64 @@ func (m *mundo) ladrilhos(d *deposito, fundo uint32) (grande, pequeno []byte, er
 	espera.Wait()
 	select {
 	case e := <-falhas:
-		return nil, nil, fmt.Errorf("desenho do mapa: %v", e)
+		return mapas, fmt.Errorf("desenho do mapa: %v", e)
 	default:
 	}
 	for i, k := range primeiro {
-		blocosG[i], blocosP[i] = blocosG[k], blocosP[k]
+		prontos[i] = prontos[k]
 	}
 
 	var vazio ladrilho
 	for i := range vazio {
 		vazio[i] = rgb565(fundo)
 	}
-	dividir := func(blocos [][]uint16, lado int) ([]byte, error) {
-		q := lado / ladoLadrilho
-		ind := make([]byte, n*q*q*2)
-		for i, b := range blocos {
-			for k := 0; k < q*q; k++ {
+	for k := range mapas {
+		pontos := lado >> k
+		q := pontos / ladoLadrilho
+		mapas[k] = make([]byte, n*q*q*4)
+		for i := range prontos {
+			for j := 0; j < q*q; j++ {
 				l := vazio
-				if b != nil {
+				if b := prontos[i][k]; b != nil {
 					for y := 0; y < ladoLadrilho; y++ {
-						copy(l[y*ladoLadrilho:(y+1)*ladoLadrilho], b[(k/q*ladoLadrilho+y)*lado+k%q*ladoLadrilho:])
+						copy(l[y*ladoLadrilho:(y+1)*ladoLadrilho], b[(j/q*ladoLadrilho+y)*pontos+j%q*ladoLadrilho:])
 					}
 				}
-				v, err := d.guardar(l)
-				if err != nil {
-					return nil, err
-				}
-				binary.LittleEndian.PutUint16(ind[((i/m.l*q+k/q)*m.l*q+i%m.l*q+k%q)*2:], v)
+				binary.LittleEndian.PutUint32(mapas[k][((i/m.l*q+j/q)*m.l*q+i%m.l*q+j%q)*4:], d.guardar(l))
 			}
 		}
-		return ind, nil
 	}
-	if grande, err = dividir(blocosG, pg); err == nil {
-		pequeno, err = dividir(blocosP, pp)
+	return mapas, nil
+}
+
+// desenhoDosHerois separa os passos do personagem: o menino e a menina, virados para cima, para baixo,
+// para a esquerda e para a direita, com quatro quadros de 32x32 cada (ARGB).
+func desenhoDosHerois(r *romDS) ([]byte, error) {
+	pacote, err := r.achar("a", "0", "8", "1")
+	if err != nil {
+		return nil, err
 	}
-	return grande, pequeno, err
+	var s []byte
+	for i, nome := range []string{"hero", "heroine"} {
+		b, err := narc(pacote, 69+i)
+		if err != nil {
+			return nil, err
+		}
+		t, err := lerTexturas(b)
+		if err != nil {
+			return nil, err
+		}
+		for q := 1; q <= 16; q++ {
+			m := t.imagem(fmt.Sprintf("%s.%d", nome, q), nome)
+			if m == nil || m.l != 32 || m.a != 32 {
+				return nil, errors.New("desenho do personagem fora do lugar")
+			}
+			for _, c := range m.cor {
+				s = binary.LittleEndian.AppendUint32(s, c)
+			}
+		}
+	}
+	return s, nil
 }
 
 func rgb565(c uint32) uint16 { return uint16(c>>19&31<<11 | c>>10&63<<5 | c>>3&31) }

@@ -28,8 +28,9 @@ mostrar quais Pokémon podem aparecer no mato, na caverna ou na água em volta d
 Com o mapa do Pokégear aberto, pelo celular ou por Voar, a tela grande mostra o mundo visto de cima
 (`render/worldmap.cpp`) e um guia do lugar escolhido: o que há nele, o que as lojas vendem e quais
 Pokémon aparecem, com a chance e o horário. O Fliperama desenha tudo a partir dos modelos em 3D da ROM do
-usuário (`cenario.go`, `mundo.go` e `guia.go`), uma vez só. X ou um clique no mapa amplia; R, L ou um
-clique no guia muda a página.
+usuário (`cenario.go`, `mundo.go` e `guia.go`), uma vez só. X ou um clique no mapa muda entre três tamanhos, e
+arrastar com o mouse move o mapa; R, L ou um clique no guia muda a página. O personagem do jogador
+aparece no lugar em que está.
 Ao passar o mouse sobre o mapa, o lugar apontado se acende e mostra o nome. No canto, o dia e a hora do jogo.
 No minigame Vira-Voltorb, as cartas 2 e 3 ainda viradas para baixo brilham em dourado.
 

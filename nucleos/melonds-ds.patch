@@ -1504,10 +1504,10 @@ index c08c753..fa61f97 100644
  
 diff --git a/src/libretro/render/worldmap.cpp b/src/libretro/render/worldmap.cpp
 new file mode 100644
-index 0000000..7c0c5b5
+index 0000000..d53a469
 --- /dev/null
 +++ b/src/libretro/render/worldmap.cpp
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,380 @@
 +// The game's world seen from above, with a guide. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "worldmap.hpp"
@@ -1525,12 +1525,12 @@ index 0000000..7c0c5b5
 +using namespace melonDS;
 +
 +namespace {
-+    // File: "FLMUND01", game code, a hash of the ROM's contents, then these and the sections
++    // File: "FLMUND02", game code, a hash of the ROM's contents, then these and the sections
 +    struct Header {
 +        char Magic[8];
 +        char Game[4];
 +        u8 Hash[20];
-+        u32 LargeScale; // pixels per step when zoomed in; half of it otherwise
++        u32 Scale; // pixels per step in the closest zoom; each of the others is half of the one before
 +        u32 SceneCount;
 +        u32 PageWidth, PageHeight;
 +        u32 PlaceCount, PageCount, TileCount;
@@ -1539,17 +1539,19 @@ index 0000000..7c0c5b5
 +        u32 PagesAt;   // { offset, size }
 +        u32 RunsAt;    // the pages: { length, color } pairs
 +        u32 ScenesAt;  // the world, then the places with maps of their own
-+        u32 IndexAt;   // which tile goes where, 16 bits each
++        u32 IndexAt;   // which tile goes where, 32 bits each
 +        u32 TilesAt;   // 32x32 pixels, RGB565
++        u32 HeroesAt;  // the boy and the girl, looking up, down, left, right: four 32x32 frames each, ARGB
 +    };
-+    static_assert(sizeof(Header) == 88);
++    static_assert(sizeof(Header) == 92);
++    constexpr unsigned ZOOMS = 3, HERO = 32, HERO_FRAMES = 32;
 +
 +    struct Scene {
 +        u32 Map;
 +        u32 BlocksX, BlocksY; // blocks of 32x32 steps
-+        u32 LargeAt, SmallAt; // from IndexAt
++        u32 At[ZOOMS]; // from IndexAt, the closest first
 +    };
-+    static_assert(sizeof(Scene) == 20);
++    static_assert(sizeof(Scene) == 24);
 +
 +    constexpr int TILE = 32, BLOCK = 32; // pixels, steps
 +    constexpr u32 BACKGROUND = 0xFF17131F, WHITE = 0xFFF6F0E4, RED = 0xFFE0143C, DARK = 0xFF1A1020, GOLD = 0xFFFFC857;
@@ -1595,31 +1597,51 @@ index 0000000..7c0c5b5
 +    }
 +}
 +
-+void MelonDsDs::WorldMap::Load(const NDS& nds) noexcept {
-+    const auto path = retro::get_system_path("fliperama-mundo.bin");
-+    if (!path || !nds.GetNDSCart())
-+        return;
-+    FILE* f = fopen(path->c_str(), "rb");
-+    if (!f)
-+        return;
-+    fseek(f, 0, SEEK_END);
-+    const long size = ftell(f);
-+    fseek(f, 0, SEEK_SET);
-+    if (size > static_cast<long>(sizeof(Header)) && size < (160 << 20)) {
-+        _file.resize(size);
-+        if (fread(_file.data(), 1, size, f) != static_cast<size_t>(size))
-+            _file.clear();
-+    }
-+    fclose(f);
-+    if (_file.empty())
-+        return;
++MelonDsDs::WorldMap::~WorldMap() noexcept {
++    if (_source)
++        std::fclose(_source);
++}
 +
++bool MelonDsDs::WorldMap::Load(const NDS& nds) noexcept {
++    if (_ready)
++        return true;
++    if (!_source) {
++        if (_wait > 0) { // It may still be in the making
++            --_wait;
++            return false;
++        }
++        _wait = 60;
++        const auto path = retro::get_system_path("fliperama-mundo.bin");
++        if (!path || !nds.GetNDSCart() || !(_source = std::fopen(path->c_str(), "rb")))
++            return false;
++        std::fseek(_source, 0, SEEK_END);
++        const long size = std::ftell(_source);
++        std::fseek(_source, 0, SEEK_SET);
++        _read = 0;
++        _file.clear();
++        if (size > static_cast<long>(sizeof(Header)) && size < (400 << 20))
++            _file.resize(size);
++    }
++    const size_t part = std::min<size_t>(_file.size() - _read, 8 << 20);
++    const bool good = part > 0 && std::fread(_file.data() + _read, 1, part, _source) == part;
++    _read += part;
++    if (good && _read < _file.size())
++        return false;
++    std::fclose(_source);
++    _source = nullptr;
++    _ready = good && Check(nds);
++    if (!_ready)
++        _file = {};
++    return _ready;
++}
++
++bool MelonDsDs::WorldMap::Check(const NDS& nds) const noexcept {
 +    const auto& h = *reinterpret_cast<const Header*>(_file.data());
 +    const u64 total = _file.size();
 +    const auto fits = [&](u32 at, u64 bytes) { return !(at & 3) && at + bytes <= total; };
-+    bool good = memcmp(h.Magic, "FLMUND01", 8) == 0 && memcmp(h.Game, nds.GetNDSCart()->GetHeader().GameCode, 4) == 0
-+        && h.LargeScale == 8 && h.SceneCount > 0 && h.SceneCount <= 1024 && h.PageWidth < WIDTH && h.PageHeight == HEIGHT
-+        && h.PlaceCount <= 1024 && h.PageCount <= 65536 && h.TileCount <= 65536
++    bool good = memcmp(h.Magic, "FLMUND02", 8) == 0 && memcmp(h.Game, nds.GetNDSCart()->GetHeader().GameCode, 4) == 0
++        && h.Scale == 16 && h.SceneCount > 0 && h.SceneCount <= 1024 && h.PageWidth < WIDTH && h.PageHeight == HEIGHT
++        && h.PlaceCount <= 1024 && h.PageCount <= 65536 && h.TileCount <= (1 << 20) && fits(h.HeroesAt, HERO_FRAMES * HERO * HERO * 4)
 +        && fits(h.PaletteAt, 1024) && fits(h.PlacesAt, u64(h.PlaceCount) * 8) && fits(h.PagesAt, u64(h.PageCount) * 8) && h.RunsAt <= total
 +        && fits(h.ScenesAt, u64(h.SceneCount) * sizeof(Scene)) && fits(h.IndexAt, 0)
 +        && fits(h.TilesAt, u64(h.TileCount) * TILE * TILE * 2);
@@ -1630,12 +1652,13 @@ index 0000000..7c0c5b5
 +    for (u32 i = 0; good && i < h.SceneCount; ++i) {
 +        const auto& scene = reinterpret_cast<const Scene*>(_file.data() + h.ScenesAt)[i];
 +        const u64 blocks = u64(scene.BlocksX) * scene.BlocksY;
-+        good = scene.BlocksX > 0 && scene.BlocksX <= 64 && scene.BlocksY > 0 && scene.BlocksY <= 64
-+            && !(scene.LargeAt & 1) && !(scene.SmallAt & 1)
-+            && u64(h.IndexAt) + scene.LargeAt + blocks * 64 * 2 <= total && u64(h.IndexAt) + scene.SmallAt + blocks * 16 * 2 <= total;
++        good = scene.BlocksX > 0 && scene.BlocksX <= 64 && scene.BlocksY > 0 && scene.BlocksY <= 64;
++        for (unsigned zoom = 0; good && zoom < ZOOMS; ++zoom) {
++            const u32 across = h.Scale >> zoom; // tiles in a block: 32 steps in 32 pixels
++            good = !(scene.At[zoom] & 3) && u64(h.IndexAt) + scene.At[zoom] + blocks * across * across * 4 <= total;
++        }
 +    }
-+    if (!good)
-+        _file.clear();
++    return good;
 +}
 +
 +void MelonDsDs::WorldMap::DrawPage(uint32_t* dst, size_t stride, unsigned index) const noexcept {
@@ -1650,6 +1673,40 @@ index 0000000..7c0c5b5
 +            dst[at / h.PageWidth * stride + at % h.PageWidth] = colors[runs[i + 1]] | 0xFF000000;
 +}
 +
++/// The game's own character, walking in place, with an arrow over the head. (x, y) is where the feet are.
++void MelonDsDs::WorldMap::DrawPlayer(uint32_t* dst, size_t stride, int width, int x, int y, unsigned facing, bool girl) const noexcept {
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const u32 frame = (girl ? 16 : 0) + (facing & 3) * 4 + _frame / 10 % 4;
++    const auto* pixels = reinterpret_cast<const u32*>(_file.data() + h.HeroesAt) + frame * HERO * HERO;
++    const auto put = [&](int px, int py, u32 color) {
++        if (px >= 0 && py >= 0 && px < width && py < int(HEIGHT))
++            dst[py * stride + px] = color;
++    };
++    const auto solid = [&](int u, int v) {
++        return u >= 0 && v >= 0 && u < int(HERO) && v < int(HERO) && pixels[v * HERO + u] >> 24;
++    };
++    constexpr int FEET = 29;
++    const int x0 = x - int(HERO) / 2, y0 = y - FEET;
++    for (int v = -1; v <= int(HERO); ++v) {
++        for (int u = -1; u <= int(HERO); ++u) {
++            if (solid(u, v))
++                put(x0 + u, y0 + v, pixels[v * HERO + u] | 0xFF000000);
++            else if (solid(u - 1, v) || solid(u + 1, v) || solid(u, v - 1) || solid(u, v + 1))
++                put(x0 + u, y0 + v, WHITE); // stands out from the ground
++        }
++    }
++    const int phase = _frame % 40, bounce = (phase < 20 ? phase : 39 - phase) / 5;
++    const int tip = y0 + 3 - bounce;
++    for (int v = 0; v < 9; ++v)
++        for (int u = -7; u <= 7; ++u) {
++            const int side = std::abs(u);
++            if (side <= v - 2 && v < 8)
++                put(x + u, tip - v, RED);
++            else if (side <= v)
++                put(x + u, tip - v, WHITE);
++        }
++}
++
 +void MelonDsDs::WorldMap::Draw(const NDS& nds, uint32_t* dst, size_t stride, const Player& player, int mouseX, int mouseY, bool pressed) noexcept {
 +    const u32 map = FindMap(nds);
 +    const bool clicked = pressed && !_wasPressed;
@@ -1660,15 +1717,8 @@ index 0000000..7c0c5b5
 +        _open = false;
 +        return;
 +    }
-+    if (_file.empty()) { // It may still be in the making
-+        if (_wait == 0) {
-+            Load(nds);
-+            _wait = 60;
-+        }
-+        --_wait;
-+        if (_file.empty())
-+            return;
-+    }
++    if (!Load(nds))
++        return;
 +
 +    const auto& h = *reinterpret_cast<const Header*>(_file.data());
 +    const int width = WIDTH - h.PageWidth;
@@ -1699,15 +1749,26 @@ index 0000000..7c0c5b5
 +    const bool gameZoomed = Read32(nds, map + 0x138) & 1;
 +    const bool onMap = mouseX >= 0 && mouseX < width && mouseY >= 0 && mouseY < int(HEIGHT);
 +    const bool onPage = mouseX >= width && mouseX < int(WIDTH) && mouseY >= 0 && mouseY < int(HEIGHT);
-+    if (opened)
-+        _zoomed = _gameZoomed = gameZoomed;
-+    else if (gameZoomed != _gameZoomed)
-+        _zoomed = _gameZoomed = gameZoomed;
-+    else if ((clicked && onMap) || (fresh & (1 << 16) && Read32(nds, Read32(nds, Read32(nds, Read32(nds, FIELD)) + 4) + 4) == FLY_MAP))
-+        _zoomed = !_zoomed;
-+    // A small place looks better the other way around
-+    const bool small = shown && int(scene.BlocksX * BLOCK * h.LargeScale) <= width && scene.BlocksY * BLOCK * h.LargeScale <= HEIGHT;
-+    const bool large = _zoomed != small;
++    if (position != _position || opened)
++        _awayX = _awayY = 0;
++    _position = position;
++    if (clicked && onMap) {
++        _dragging = true;
++        _dragged = false;
++        _dragX = mouseX;
++        _dragY = mouseY;
++    }
++    const bool released = _dragging && !pressed;
++    if (released)
++        _dragging = false;
++    const bool gameChanged = !opened && gameZoomed != _gameZoomed;
++    _gameZoomed = gameZoomed;
++    if (gameChanged || (released && !_dragged) || (!opened && fresh & (1 << 16) && Read32(nds, Read32(nds, Read32(nds, Read32(nds, FIELD)) + 4) + 4) == FLY_MAP))
++        _zoom = (_zoom + 1) % ZOOMS;
++    // A small place starts closer
++    const bool small = shown && int(scene.BlocksX * BLOCK * h.Scale / 2) <= width && scene.BlocksY * BLOCK * h.Scale / 2 <= HEIGHT;
++    const unsigned level = ZOOMS - 1 - (_zoom + small) % ZOOMS;
++    const int scale = h.Scale >> level;
 +
 +    // Follow the cursor; over the player's block, show the very place where they are
 +    const bool present = player.Known && (!shown || player.MapId == scene.Map);
@@ -1721,6 +1782,25 @@ index 0000000..7c0c5b5
 +        x = playerX;
 +        y = playerY;
 +    }
++    if (_dragging && (_dragged || std::abs(mouseX - _dragX) + std::abs(mouseY - _dragY) > 4)) {
++        const float dx = float(_dragX - mouseX) / scale, dy = float(_dragY - mouseY) / scale;
++        _awayX += dx;
++        _awayY += dy;
++        _x += dx;
++        _y += dy;
++        _dragged = true;
++        _dragX = mouseX;
++        _dragY = mouseY;
++    }
++    // Never away from the drawing
++    const float halfX = std::min(width / 2.f / scale, scene.BlocksX * BLOCK / 2.f), halfY = std::min(HEIGHT / 2.f / scale, scene.BlocksY * BLOCK / 2.f);
++    const float wantedX = std::clamp(x + _awayX, halfX, scene.BlocksX * BLOCK - halfX), wantedY = std::clamp(y + _awayY, halfY, scene.BlocksY * BLOCK - halfY);
++    if (_awayX != 0 || _awayY != 0) {
++        _awayX = wantedX - x;
++        _awayY = wantedY - y;
++    }
++    x = wantedX;
++    y = wantedY;
 +    if (changed) {
 +        _x = x;
 +        _y = y;
@@ -1728,13 +1808,12 @@ index 0000000..7c0c5b5
 +    _x += (x - _x) * .18f;
 +    _y += (y - _y) * .18f;
 +
-+    const int scale = large ? h.LargeScale : h.LargeScale / 2;
 +    const int worldWidth = scene.BlocksX * BLOCK * scale, worldHeight = scene.BlocksY * BLOCK * scale;
 +    const auto corner = [&](float middle, int view, int size) { // Whatever is smaller than the view goes in the middle
 +        return size <= view ? (size - view) / 2 : std::clamp(int(std::lround(middle * scale)) - view / 2, 0, size - view);
 +    };
 +    const int left = corner(_x, width, worldWidth), top = corner(_y, HEIGHT, worldHeight);
-+    const auto* index = reinterpret_cast<const u16*>(_file.data() + h.IndexAt + (large ? scene.LargeAt : scene.SmallAt));
++    const auto* index = reinterpret_cast<const u32*>(_file.data() + h.IndexAt + scene.At[level]);
 +    const auto* tiles = reinterpret_cast<const u16*>(_file.data() + h.TilesAt);
 +    const int columns = worldWidth / TILE;
 +    for (int row = 0; row < int(HEIGHT); ++row) {
@@ -1781,28 +1860,12 @@ index 0000000..7c0c5b5
 +        }
 +    }
 +
-+    // The player: an arrow that points where they're looking (up, down, left, right)
 +    if (present) {
 +        // The drawing leans a little, to show the front of things: whatever is higher goes up (cenario.go)
 +        const bool inside = !shown && (player.LocalX != player.X || player.LocalY != player.Y);
 +        const int rise = inside ? 0 : int(player.Height * .35f * scale);
-+        const int cx = int(playerX) * scale + scale / 2 - left, cy = int(playerY) * scale + scale / 2 - rise - top;
-+        const bool blink = _frame / 24 % 2;
-+        for (int v = -12; v <= 12; ++v) {
-+            for (int u = -12; u <= 12; ++u) {
-+                const int along = player.Facing == 0 ? -v : player.Facing == 1 ? v : player.Facing == 2 ? -u : u;
-+                const int side = std::abs(player.Facing < 2 ? u : v);
-+                const auto arrow = [&](int grow) {
-+                    return along >= -6 - grow && 5 * side <= 3 * (8 - along) + grow * 6;
-+                };
-+                if (arrow(0))
-+                    put(cx + u, cy + v, blink ? WHITE : RED);
-+                else if (arrow(1))
-+                    put(cx + u, cy + v, blink ? RED : WHITE);
-+                else if (arrow(2))
-+                    put(cx + u, cy + v, DARK);
-+            }
-+        }
++        const bool girl = Read8(nds, map + 0x10E) == 1;
++        DrawPlayer(dst, stride, width, int(playerX) * scale + scale / 2 - left, int(playerY) * scale + scale * 7 / 8 - rise - top, player.Facing, girl);
 +    }
 +
 +    // The guide
@@ -1827,16 +1890,17 @@ index 0000000..7c0c5b5
 +}
 diff --git a/src/libretro/render/worldmap.hpp b/src/libretro/render/worldmap.hpp
 new file mode 100644
-index 0000000..e24c43c
+index 0000000..d287ed2
 --- /dev/null
 +++ b/src/libretro/render/worldmap.hpp
-@@ -0,0 +1,53 @@
+@@ -0,0 +1,69 @@
 +// The game's world seen from above, with a guide. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#pragma once
 +
 +#include <cstddef>
 +#include <cstdint>
++#include <cstdio>
 +#include <vector>
 +
 +namespace melonDS {
@@ -1850,6 +1914,11 @@ index 0000000..e24c43c
 +    /// It only reads the console's memory, never changes it.
 +    class WorldMap {
 +    public:
++        WorldMap() noexcept = default;
++        WorldMap(const WorldMap&) = delete;
++        WorldMap& operator=(const WorldMap&) = delete;
++        ~WorldMap() noexcept;
++
 +        static constexpr unsigned WIDTH = 512;
 +        static constexpr unsigned HEIGHT = 384;
 +
@@ -1862,18 +1931,28 @@ index 0000000..e24c43c
 +            uint32_t Height; ///< In half steps
 +        };
 +
-+        /// Draws WIDTH x HEIGHT pixels if the game's map is open. The mouse zooms (on the map) and
-+        /// turns the page (on the guide); so do X, and L and R.
++        /// Draws WIDTH x HEIGHT pixels if the game's map is open. The mouse zooms (a click on the map),
++        /// moves it around (dragging) and turns the page (a click on the guide); X, and L and R, zoom and turn too.
 +        void Draw(const melonDS::NDS& nds, uint32_t* dst, size_t stride, const Player& player, int mouseX, int mouseY, bool pressed) noexcept;
 +
 +    private:
-+        void Load(const melonDS::NDS& nds) noexcept;
++        /// Reads a bit of the file at a time, so that the game doesn't stop. Returns true when it's ready.
++        bool Load(const melonDS::NDS& nds) noexcept;
++        [[nodiscard]] bool Check(const melonDS::NDS& nds) const noexcept;
++        void DrawPlayer(uint32_t* dst, size_t stride, int width, int x, int y, unsigned facing, bool girl) const noexcept;
 +        void DrawPage(uint32_t* dst, size_t stride, unsigned page) const noexcept;
 +
 +        std::vector<uint8_t> _file {};
++        std::FILE* _source = nullptr; ///< Open while there's more to read
++        size_t _read = 0;
++        bool _ready = false;
 +        unsigned _wait = 0; ///< Frames until looking for the file again
 +        bool _open = false;
-+        bool _zoomed = false;
++        unsigned _zoom = 0; ///< 0 is the farthest; stays when the map is closed
++        bool _dragging = false, _dragged = false;
++        int _dragX = 0, _dragY = 0; ///< Where the mouse was
++        float _awayX = 0, _awayY = 0; ///< How far from the cursor the mouse has taken the view, in steps
++        uint32_t _position = 0; ///< The game's cursor
 +        bool _gameZoomed = false;
 +        bool _wasPressed = false;
 +        uint32_t _keys = 0;
