@@ -14,7 +14,7 @@ import (
 
 // atalhos do RetroArch que usam letras e atrapalhariam o jogo no teclado
 var atalhosOff = strings.Fields(`close_content reset hold_fast_forward toggle_slowmotion hold_slowmotion rewind pause_toggle frame_advance
- state_slot_increase state_slot_decrease play_replay record_replay halt_replay save_replay_checkpoint prev_replay_checkpoint
+ state_slot_increase state_slot_decrease record_replay halt_replay save_replay_checkpoint prev_replay_checkpoint
  next_replay_checkpoint replay_slot_increase replay_slot_decrease disk_eject_toggle disk_next disk_prev shader_toggle shader_hold shader_next shader_prev
  cheat_toggle cheat_index_plus cheat_index_minus recording_toggle streaming_toggle turbo_fire_toggle grab_mouse_toggle game_focus_toggle toggle_fullscreen
  desktop_menu_toggle swap_screens screen_layout_next toggle_vrr_runloop runahead_toggle preempt_toggle video_filter_toggle fps_toggle toggle_statistics ai_service
@@ -53,8 +53,9 @@ var atalhosFabrica = map[string]string{"save_state": "f2", "screenshot": "f4", "
 
 const chaveAtalhos = "atalhos" // no lugar do videogame, em Dados.Teclas
 
-// reTecla são os nomes de tecla do RetroArch que o usuário pode escolher.
-var reTecla = regexp.MustCompile(`^([a-z]|num[0-9]|keypad[0-9]|f([1-9]|1[0-2])|up|down|left|right|enter|kp_enter|space|backspace|tab|shift|rshift|ctrl|rctrl|insert|del|home|end|pageup|pagedown|comma|period|escape|add|subtract|multiply|divide)$`)
+// reTecla são os nomes de tecla do RetroArch que o usuário pode escolher. F7 fica de fora: é a do
+// piloto automático do Pokéathlon, que o núcleo do DS lê direto do teclado.
+var reTecla = regexp.MustCompile(`^([a-z]|num[0-9]|keypad[0-9]|f([1-689]|1[0-2])|up|down|left|right|enter|kp_enter|space|backspace|tab|shift|rshift|ctrl|rctrl|insert|del|home|end|pageup|pagedown|comma|period|escape|add|subtract|multiply|divide)$`)
 
 func teclas(s string) []Tecla {
 	var l []Tecla
@@ -248,9 +249,11 @@ func teclasRetroarch(c Controle, atalhos map[string]string) []string {
 		l = append(l, fmt.Sprintf(`input_%s = "nul"`, n))
 	}
 	l = append(l, `input_load_state = "nul"`)
-	for _, n := range []string{"save_state", "screenshot", "volume_down", "volume_up", "audio_mute", "toggle_fast_forward", "menu_toggle", "exit_emulator"} {
+	l = append(l, `input_exit_emulator = "nul"`) // fechar passa pela confirmação do Fliperama (sair.go)
+	for _, n := range []string{"save_state", "screenshot", "volume_down", "volume_up", "audio_mute", "toggle_fast_forward", "menu_toggle"} {
 		l = append(l, fmt.Sprintf(`input_%s = "%s"`, n, atalhos[n]))
 	}
+	l = append(l, fmt.Sprintf(`input_%s = "%s"`, botaoSair, atalhos["exit_emulator"]))
 	usa := map[string]string{}
 	c.cada(func(b string, t *string) { usa[b] = *t })
 	todos := []string{"a", "b", "x", "y", "l", "r", "l2", "r2", "l3", "r3", "start", "select", "turbo"}
@@ -271,7 +274,7 @@ func atalhosControle(pad string) []string {
 	if pad != "ps" { // nos demais, os números variam; ficam as combinações do próprio RetroArch
 		return nil
 	}
-	return []string{`input_enable_hotkey_btn = "8"`, `input_exit_emulator_btn = "9"`, `input_save_state_btn = "5"`, `input_screenshot_btn = "4"`}
+	return []string{`input_enable_hotkey_btn = "8"`, `input_` + botaoSair + `_btn = "9"`, `input_save_state_btn = "5"`, `input_screenshot_btn = "4"`}
 }
 
 // gatilhosDS faz o R2 do controle de PS5 valer como o R do DS, junto com o R1, e passa o toque

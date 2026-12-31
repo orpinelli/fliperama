@@ -63,18 +63,19 @@ func (d *Dados) volume() int {
 
 var reVolume = regexp.MustCompile(`\[Audio\][^\n]*?(-?\d+\.\d) dB`)
 
-func (a *App) registroRetroarch() string {
-	return filepath.Join(a.base, "emuladores", "registro", "retroarch.log")
+func (a *App) registroRetroarch(vaga int) string {
+	return filepath.Join(a.dirVaga("registro", vaga), "retroarch.log")
 }
 
 // guardarRegistro separa o registro da partida anterior, para investigar falhas.
-func (a *App) guardarRegistro() {
-	arq := a.registroRetroarch()
+func (a *App) guardarRegistro(vaga int) {
+	arq := a.registroRetroarch(vaga)
 	os.Rename(arq, strings.TrimSuffix(arq, ".log")+"-anterior.log")
 }
 
-// vigiarVolume acompanha o volume até o jogo fechar.
-func (a *App) vigiarVolume(p *partida) {
+// vigiarRegistro acompanha, até o jogo fechar, o que o RetroArch conta no registro dele: o volume
+// e o pedido para fechar o jogo.
+func (a *App) vigiarRegistro(p *partida) {
 	a.mu.Lock()
 	v := novoVolume(a.dados.volume())
 	a.mu.Unlock()
@@ -105,7 +106,7 @@ func (a *App) vigiarVolume(p *partida) {
 		}
 		if arq == nil {
 			var err error
-			if arq, err = os.Open(a.registroRetroarch()); err != nil {
+			if arq, err = os.Open(a.registroRetroarch(p.vaga)); err != nil {
 				arq = nil
 				continue
 			}
@@ -126,6 +127,9 @@ func (a *App) vigiarVolume(p *partida) {
 			if db, err := strconv.ParseFloat(m[1], 64); err == nil && v.mudou(db) {
 				tocou = true
 			}
+		}
+		if strings.Contains(resto[:fim], marcaSair) {
+			a.pedirSair(p)
 		}
 		resto = resto[fim:]
 		agora := time.Now()
@@ -153,7 +157,7 @@ func (a *App) vigiarVolume(p *partida) {
 
 // avisarVolume mostra a barra de volume por cima do jogo.
 func (a *App) avisarVolume(p *partida, pct int) {
-	c, err := a.cartaoVolume(pct)
+	c, err := a.cartaoVolume(p, pct)
 	if err == nil {
 		err = mostrarVolume(c, p.pid(), 1500*time.Millisecond)
 	}
@@ -162,14 +166,12 @@ func (a *App) avisarVolume(p *partida, pct int) {
 	}
 }
 
-func (a *App) cartaoVolume(pct int) (*image.RGBA, error) {
-	a.mu.Lock()
-	m := a.aviso
-	a.mu.Unlock()
+func (a *App) cartaoVolume(p *partida, pct int) (*image.RGBA, error) {
+	m := p.aviso
 	var imgs [3]image.Image
 	for i, n := range []string{"volumefundo.png", "volumebarra.png", "avisoletras.png"} {
 		var err error
-		if imgs[i], err = lerPNG(filepath.Join(a.dirPainel(), n)); err != nil {
+		if imgs[i], err = lerPNG(filepath.Join(a.dirPainel(p.vaga), n)); err != nil {
 			return nil, err
 		}
 	}

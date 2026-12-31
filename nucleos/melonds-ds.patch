@@ -22,21 +22,25 @@ index d8b1062..f6e1f76 100644
      retro/dirent.cpp
 diff --git a/src/libretro/core/autopilot.cpp b/src/libretro/core/autopilot.cpp
 new file mode 100644
-index 0000000..35f8e52
+index 0000000..c20e929
 --- /dev/null
 +++ b/src/libretro/core/autopilot.cpp
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,419 @@
 +// Plays a game's minigames by itself. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "autopilot.hpp"
 +
 +#include <algorithm>
 +#include <cmath>
++#include <cstdio>
 +#include <cstdlib>
 +#include <cstring>
 +
 +#include <NDS.h>
 +#include <NDSCart.h>
++#include <libretro.h>
++
++#include "../environment.hpp"
 +
 +using namespace melonDS;
 +
@@ -102,8 +106,42 @@ index 0000000..35f8e52
 +    }
 +}
 +
++MelonDsDs::AutopilotSign MelonDsDs::autopilotSign;
++
 +void MelonDsDs::Autopilot::Forget() noexcept {
++    const Autopilot before = *this;
 +    *this = {};
++    _on = before._on;
++    _loaded = before._loaded;
++    _keyHeld = before._keyHeld;
++    _news = before._news;
++}
++
++/// The "Bot" button above the game is F14; F7 does the same on the keyboard.
++void MelonDsDs::Autopilot::Switch(bool modified) noexcept {
++    const auto path = retro::get_system_path("fliperama-bot.txt");
++    if (!_loaded) {
++        _loaded = true;
++        if (FILE* f = path ? fopen(path->c_str(), "rb") : nullptr) {
++            char v[2] {};
++            if (fread(v, 1, 2, f) == 2)
++                _on = { v[0] == '1', v[1] == '1' };
++            fclose(f);
++        }
++    }
++    const bool held = retro::input_state(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_F14) || retro::input_state(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_F7);
++    if (held && !_keyHeld) {
++        _on[modified] = !_on[modified];
++        _news = 180;
++        if (FILE* f = path ? fopen(path->c_str(), "wb") : nullptr) {
++            const char v[2] = { _on[0] ? '1' : '0', _on[1] ? '1' : '0' };
++            fwrite(v, 1, 2, f);
++            fclose(f);
++        }
++    }
++    _keyHeld = held;
++    if (_news)
++        _news--;
 +}
 +
 +bool MelonDsDs::Autopilot::Find(const NDS& nds) noexcept {
@@ -136,10 +174,10 @@ index 0000000..35f8e52
 +    return false;
 +}
 +
-+void MelonDsDs::Autopilot::Patch(NDS& nds) noexcept {
++void MelonDsDs::Autopilot::Patch(NDS& nds, bool on) noexcept {
 +    for (const Change& c : CHANGES) {
-+        if (Read16(nds, c.At) == c.From)
-+            nds.ARM9Write16(c.At, c.To); // This way the recompiler knows that the code changed
++        if (const u16 want = on ? c.To : c.From; Read16(nds, c.At) != want)
++            nds.ARM9Write16(c.At, want); // This way the recompiler knows that the code changed
 +    }
 +}
 +
@@ -334,11 +372,15 @@ index 0000000..35f8e52
 +}
 +
 +void MelonDsDs::Autopilot::Update(NDS& nds, bool playerTouching) noexcept {
++    autopilotSign = {};
 +    if (!nds.GetNDSCart() || memcmp(nds.GetNDSCart()->GetHeader().GameCode, "IPKE", 4) != 0)
 +        return;
-+    if (Read16(nds, 0x020890A8) != 0x2000)
-+        return; // Only in the modified game; the original one is left alone
-+    if (!Find(nds)) {
++    const bool modified = Read16(nds, 0x020890A8) == 0x2000; // The mod lets HM moves be forgotten
++    Switch(modified);
++    const bool on = _on[modified], found = Find(nds);
++    autopilotSign = { true, on, _news || found };
++
++    if (!found) {
 +        if (_touching)
 +            nds.ReleaseScreen();
 +        _touching = false;
@@ -347,23 +389,27 @@ index 0000000..35f8e52
 +    }
 +
 +    if (const u32 state = Read32(nds, _course + STATE); state != _state) {
-+        const u32 course = _course, handsOff = _handsOff;
-+        const bool touching = _touching;
-+        *this = {};
-+        _course = course;
-+        _handsOff = handsOff;
-+        _touching = touching;
 +        _state = state;
++        _frame = 0;
++        _from = _to = {};
++        _jumped = {};
++        _switched = _detour = _stuck = _carried = 0;
++        _side = 1;
++        _lastX = _lastY = 0;
++        _flags = {};
 +    }
 +    else {
 +        _frame++;
 +    }
 +
-+    Strengthen(nds);
-+    if (IsEvent(_state))
-+        KeepFirst(nds, _state == HURDLES);
-+    else
-+        Patch(nds); // Never in the middle of an event: its memory was set aside for the old code
++    // Never in the middle of an event: its memory was set aside for the code that was there
++    if (!IsEvent(_state))
++        Patch(nds, on);
++    if (on) {
++        Strengthen(nds);
++        if (IsEvent(_state))
++            KeepFirst(nds, _state == HURDLES);
++    }
 +
 +    if (playerTouching)
 +        _handsOff = 120;
@@ -372,7 +418,7 @@ index 0000000..35f8e52
 +
 +    Point pen;
 +    const u32 game = Read32(nds, _course + EVENT_DATA);
-+    if (!_handsOff) {
++    if (on && !_handsOff) {
 +        if (_state == RULES) {
 +            if (_frame > 240 && _frame % 40 < 6) // Time to read, then START
 +                pen = { 226, 170, true };
@@ -401,10 +447,10 @@ index 0000000..35f8e52
 +}
 diff --git a/src/libretro/core/autopilot.hpp b/src/libretro/core/autopilot.hpp
 new file mode 100644
-index 0000000..85e03ed
+index 0000000..f778e4e
 --- /dev/null
 +++ b/src/libretro/core/autopilot.hpp
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,63 @@
 +// Plays a game's minigames by itself. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#pragma once
@@ -420,6 +466,14 @@ index 0000000..85e03ed
 +    /// The Pokéathlon of Pokémon HeartGold: the player picks the team and watches it compete.
 +    /// Some events are played by the game's own opponent logic, others with a virtual stylus.
 +    /// Touching the screen hands the control back for a few seconds.
++    /// What to tell the player about the pilot; drawn above the map.
++    struct AutopilotSign {
++        bool Known = false; // Is it a game that has a pilot?
++        bool On = false;
++        bool Show = false;  // Show it now, wherever the player is
++    };
++    extern AutopilotSign autopilotSign;
++
 +    class Autopilot {
 +    public:
 +        /// Call before each frame, after the player's input was given to the console.
@@ -429,8 +483,9 @@ index 0000000..85e03ed
 +
 +    private:
 +        struct Point { int X = 0, Y = 0; bool On = false; };
++        void Switch(bool modified) noexcept;
 +        bool Find(const melonDS::NDS& nds) noexcept;
-+        void Patch(melonDS::NDS& nds) noexcept;
++        void Patch(melonDS::NDS& nds, bool on) noexcept;
 +        void Strengthen(melonDS::NDS& nds) noexcept;
 +        void KeepFirst(melonDS::NDS& nds, bool lowerWins) noexcept;
 +        Point Hurdles(const melonDS::NDS& nds, uint32_t game) noexcept;
@@ -438,6 +493,11 @@ index 0000000..85e03ed
 +        Point Blocks(const melonDS::NDS& nds, uint32_t game) noexcept;
 +        Point Relay(const melonDS::NDS& nds, uint32_t game) noexcept;
 +        Point Pennants(const melonDS::NDS& nds, uint32_t game) noexcept;
++
++        // The player's choice, kept in a file: one for the modified game, one for the original
++        std::array<bool, 2> _on { false, true };
++        bool _loaded = false, _keyHeld = false;
++        uint32_t _news = 0; // frames left to show that the choice has changed
 +
 +        uint32_t _course = 0;   // the competition in the game's memory, 0 if there's none
 +        uint32_t _state = 0;    // what is on screen: an event, its rules, the results...
@@ -759,10 +819,10 @@ index 774b10b..7ddebbe 100644
          retro_perf_tick_t _pointerCursorLastUpdate;
 diff --git a/src/libretro/render/gamemap.cpp b/src/libretro/render/gamemap.cpp
 new file mode 100644
-index 0000000..cfef5a3
+index 0000000..e410330
 --- /dev/null
 +++ b/src/libretro/render/gamemap.cpp
-@@ -0,0 +1,518 @@
+@@ -0,0 +1,538 @@
 +// A game's own map, always on screen. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "gamemap.hpp"
@@ -774,12 +834,13 @@ index 0000000..cfef5a3
 +#include <NDS.h>
 +#include <NDSCart.h>
 +
++#include "../core/autopilot.hpp"
 +#include "../environment.hpp"
 +
 +using namespace melonDS;
 +
 +namespace {
-+    // File: "FLMAPA04", game code, addresses, then the sections (offsets in the header)
++    // File: "FLMAPA05", game code, addresses, then the sections (offsets in the header)
 +    struct Header {
 +        char Magic[8];
 +        char Game[4];
@@ -799,10 +860,10 @@ index 0000000..cfef5a3
 +        u32 IconsAt;      // 32x32, 1 byte per pixel, 0 is transparent; one for each species
 +        u32 IconCount;
 +        u32 Flip; // the function that runs the Voltorb Flip minigame
-+        u32 SignsAt; // like NamesAt: ten digits, the colon and the days of the week, from Sunday
++        u32 SignsAt; // like NamesAt: ten digits, the colon, the days of the week, from Sunday, and the bot's signs
 +    };
 +    static_assert(sizeof(Header) == 80);
-+    constexpr u32 SIGNS = 18;
++    constexpr u32 SPACE = ~0u, SIGNS = 20; // the last two: bot on, bot off
 +
 +    constexpr unsigned ATLAS = 512, CELL = 8, MAP_CELLS_X = 47, MAP_CELLS_Y = 20;
 +    constexpr unsigned MAP_WIDTH = MAP_CELLS_X * CELL, MAP_HEIGHT = MAP_CELLS_Y * CELL;
@@ -867,7 +928,7 @@ index 0000000..cfef5a3
 +
 +    const auto& h = *reinterpret_cast<const Header*>(_file.data());
 +    const u64 total = _file.size();
-+    const bool good = memcmp(h.Magic, "FLMAPA04", 8) == 0
++    const bool good = memcmp(h.Magic, "FLMAPA05", 8) == 0
 +        && memcmp(h.Game, nds.GetNDSCart()->GetHeader().GameCode, 4) == 0
 +        && h.TownCount < 256 && h.PlaceCount < 1024 && !(h.AtlasAt & 3) && !(h.NamesAt & 3)
 +        && u64(h.AtlasAt) + ATLAS * ATLAS * 4 <= total && u64(h.TownsAt) + h.TownCount * 14 <= total
@@ -1119,7 +1180,7 @@ index 0000000..cfef5a3
 +    int clockX = WIDTH;
 +    const u32 day = Read32(nds, h.Clock - 4), hour = Read32(nds, h.Clock), minute = Read32(nds, h.Clock + 4);
 +    if (day < 7 && hour < 24 && minute < 60 && Read32(nds, h.Clock - 12) != 0) {
-+        const u32 text[] = { 11 + day, SIGNS, hour / 10, hour % 10, 10, minute / 10, minute % 10 };
++        const u32 text[] = { 11 + day, SPACE, hour / 10, hour % 10, 10, minute / 10, minute % 10 };
 +        const auto* signs = reinterpret_cast<const u32*>(_file.data() + h.SignsAt);
 +        const auto width = [&](u32 sign) -> int { return sign < SIGNS ? std::min(signs[sign * 2 + 1], 64u) : 4; };
 +        clockX -= 5;
@@ -1137,8 +1198,27 @@ index 0000000..cfef5a3
 +        }
 +    }
 +
++    // Is the bot going to play the Pokéathlon? A green or gray light, and the answer
++    int signEnd = 3;
++    constexpr u32 FIRST_DOME_MAP = 280, LAST_DOME_MAP = 287;
++    if (autopilotSign.Known && (autopilotSign.Show || (_mapId >= FIRST_DOME_MAP && _mapId <= LAST_DOME_MAP))) {
++        const bool on = autopilotSign.On;
++        const auto* sign = reinterpret_cast<const u32*>(_file.data() + h.SignsAt) + (on ? 18 : 19) * 2;
++        const int width = std::min(sign[1], 90u);
++        signEnd = 15 + width + 6;
++        for (int p = 0; p < 49; ++p)
++            if (const int u = p % 7 - 3, v = p / 7 - 3; u * u + v * v <= 10)
++                put(8 + u, NAME_Y + 8 + v, on ? 0xFF7DDC9A : QUIET);
++        if (sign[1] == u32(width) && u64(sign[0]) + width * 16 <= _file.size()) {
++            const u8* pixels = _file.data() + sign[0];
++            for (int p = 0; p < width * 16; ++p)
++                if (pixels[p])
++                    put(15 + p % width, NAME_Y + p / width, on ? WHITE : QUIET);
++        }
++    }
++
 +    // The name of the place, centered above the map; long ones make way for the clock
-+    write(_mapId, std::max(3, std::min((int(WIDTH) - nameWidth(_mapId)) / 2, clockX - 6 - nameWidth(_mapId))), NAME_Y);
++    write(_mapId, std::max(signEnd, std::min((int(WIDTH) - nameWidth(_mapId)) / 2, clockX - 6 - nameWidth(_mapId))), NAME_Y);
 +
 +    // The wild Pokémon: first the ones on land, then, after a gap, the ones in the water
 +    if (const int count = _wild.size()) {

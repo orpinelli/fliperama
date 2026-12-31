@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -20,7 +21,14 @@ func jaAberto() bool            { return false }
 func janela(a *App, url string) { fmt.Println(url); select {} }
 func trazerFliperama(*App, int) { fmt.Println("trazer fliperama") }
 func voltarAoFliperama()        {}
-func trazerJogo(*App, int)      { fmt.Println("trazer jogo") }
+
+// nos testes, um arquivo lista os jogos que não estão na frente
+func jogoNaFrente(pid int) bool {
+	b, _ := os.ReadFile(os.Getenv("FLIPERAMA_ATRAS"))
+	return !strings.Contains(" "+string(b)+" ", fmt.Sprintf(" %d ", pid))
+}
+func mostrarFliperama()    { fmt.Println("mostrar fliperama") }
+func trazerJogo(*App, int) { fmt.Println("trazer jogo") }
 
 // fora do Windows só há testes: grava o cartão quando pedem e deixa o RetroArch mostrar o texto.
 func mostrarAviso(c *image.RGBA, _ int, _ time.Duration) error {

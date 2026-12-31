@@ -4,8 +4,9 @@ const PROPORCAO={nds:2,ps1:4/3,nes:4/3,snes:4/3,n64:4/3,gb:10/9,gbc:10/9,gba:3/2
 // nomes das teclas do RetroArch como aparecem para o usuário
 const NOME_TECLA={enter:'Enter',kp_enter:'Enter num.',backspace:'Backspace',space:'Espaço',escape:'Esc',tab:'Tab',shift:'Shift',rshift:'Shift dir.',ctrl:'Ctrl',rctrl:'Ctrl dir.',insert:'Insert',del:'Delete',home:'Home',end:'End',pageup:'Page Up',pagedown:'Page Down',comma:',',period:'.',add:'+ num.',subtract:'− num.',multiply:'* num.',divide:'/ num.',up:'↑',down:'↓',left:'←',right:'→'};
 const nomeTecla=t=>NOME_TECLA[t]||(/^num\d$/.test(t)?t[3]:/^keypad\d$/.test(t)?t[6]+' num.':t.toUpperCase());
+const ALTURA_BARRA=.042; // da tela, na barra do DS
 const LUGAR={x:[0,-1],a:[1,0],b:[0,1],y:[-1,0]};
-function desenharPainel(s,W,H,comControle,ps5,atalhos,pad){
+function desenharPainel(s,W,H,comControle,ps5,atalhos,pad,bot){
  const u=H/1080,COR={fundo:'#17131f',cartao:'#241d2d',linha:'#3a3047',texto:'#f6f0e4',suave:'#a99fb5',foco:'#ffc857'},F=(t,p)=>`${p||600} ${Math.round(t*u)}px Bahnschrift,"Segoe UI",Inter,Arial,sans-serif`;
  const imgs={},R=Math.round,c=s.controle,prop=PROPORCAO[s.id],USB=ps5?{start:'Options',select:'Create',l:'L1',r:'R1',l2:'L2',r2:'R2',l3:'L3',r3:'R3',x:'△',a:'○',b:'✕',y:'□'}:{start:'Start',select:'Select',l:'LB',r:'RB',l2:'LT',r2:'RT',l3:'L3',r3:'R3',x:'Y',a:'B',b:'A',y:'X'};
  const rotulo=(t,m)=>m?USB[t.b]:nomeTecla(t.t);
@@ -22,8 +23,8 @@ function desenharPainel(s,W,H,comControle,ps5,atalhos,pad){
    // RetroArch esconde a imagem de cima e o apertado aparece
    botao(b,x,y,w,h,t,sub,prox,forte){[x,y,w,h]=[x,y,w,h].map(R);
     const pinta=(o,x,y,ap)=>{const e=ap?3*u:0,cor=ap||forte?'#231a08':COR.texto,sc=ap||forte?'#5a4515':COR.suave;o.caixa(x+e,y+e,w-2*e,h-2*e,ap?(forte?'#fff1cc':COR.foco):forte?COR.foco:COR.cartao,ap||forte?null:COR.linha);o.max=w-12*u;const d=ap?1.5*u:0;
-     if(sub&&h<60*u){const a=o.larg(t,19),b=o.larg(sub,15,500),v=9*u,i=x+(w-a-b-v)/2;o.max=0;o.texto(t,i,y+h/2+d,19,cor);o.texto(sub,i+a+v,y+h/2+d,15,sc,'left',500)}
-     else if(h<60*u)o.texto(t,x+w/2,y+h/2+d,19,cor,'center');
+     if(sub&&h<60*u){const a=o.larg(t,16),b=o.larg(sub,13,500),v=8*u,i=x+(w-a-b-v)/2;o.max=0;o.texto(t,i,y+h/2+d,16,cor);o.texto(sub,i+a+v,y+h/2+d,13,sc,'left',500)}
+     else if(h<60*u)o.texto(t,x+w/2,y+h/2+d,16,cor,'center');
      else if(sub){o.texto(t,x+w/2,y+h*.37+d,24,cor,'center');o.texto(sub,x+w/2,y+h*.73+d,18,sc,'center',500)}else o.texto(t,x+w/2,y+h/2+d,24,cor,'center');o.max=0};
     const z={b,x:x+w/2,y:y+h/2,w:w/2,h:h/2,prox};
     if(transparente)pinta(o,x,y,false);
@@ -44,18 +45,18 @@ function desenharPainel(s,W,H,comControle,ps5,atalhos,pad){
  const facil=c.teclas.filter(t=>LUGAR[t.b]).every(t=>rotulo(t,0)===t.n);
  const titulo=m=>m?'Botões do controle':'Teclas do teclado',NOPAD=pad==='ps'?{save_state:'Create + R1',screenshot:'Create + L1',exit_emulator:'Create+Options',menu_toggle:'L3 + R3'}:{menu_toggle:'L3 + R3'},atalho=(m,b)=>m?NOPAD[b]||'':nomeTecla(atalhos[b]);
  // lugar do jogo: o maior possível, deixando uma coluna de cada lado para os controles
- const coluna=R(200*u),vp=(()=>{if(!prop)return null;if(s.id==='nds'){const topo=R(H*.05),h=Math.min(W/2,H-topo),w=h*2;return[R((W-w)/2),R(Math.max(topo,Math.min(H-h,(H+topo-h)/2))),R(w),R(h)]}
+ const coluna=R(200*u),vp=(()=>{if(!prop)return null;if(s.id==='nds'){const topo=R(H*ALTURA_BARRA),h=Math.min(W/2,H-topo),w=h*2;return[R((W-w)/2),R(Math.max(topo,Math.min(H-h,(H+topo-h)/2))),R(w),R(h)]}
   const w=Math.min(W-2*coluna,H*prop),h=w/prop;return[R((W-w)/2),R((H-h)/2),R(w),R(h)]})();
  const modo=s.id==='nds'?'ds':vp?'lados':'sobre',lado=modo==='sobre'?R(240*u):vp[0];
  // a barra do DS é baixa, para sobrar tela; o espaço acima da tela de baixo é do mapa (mapa.go)
- const barra=(m,alt)=>{const tipo=m?'c':'t';return folha('barra'+tipo,0,0,W,alt,o=>{const a=alt-10*u,y=5*u,f=W/(1920*u);let x=10*u;const b=(w,...r)=>{o.botao(r[0],x,y,w*f*u,a,...r.slice(1));x+=(w+7)*f*u},vao=()=>x+=18*f*u,L=m?70:0;
+ const barra=(m,alt)=>{const tipo=m?'c':'t';return folha('barra'+tipo,0,0,W,alt,o=>{const a=alt-10*u,y=5*u,f=.88*W/(1920*u);let x=10*u;const b=(w,...r)=>{o.botao(r[0],x,y,w*f*u,a,...r.slice(1));x+=(w+7)*f*u},vao=()=>x+=18*f*u,L=m?70:0;
    b(130+L,'save_state','Salvar',atalho(m,'save_state'),0,1);b(170+L,'screenshot','Meus saves',atalho(m,'screenshot'));vao();
    b(105,'volume_down','Vol −',atalho(m,'volume_down'));b(105,'volume_up','Vol +',atalho(m,'volume_up'));b(105,'audio_mute','Mudo',atalho(m,'audio_mute'));vao();
-   b(165,'toggle_fast_forward','Acelerar',atalho(m,'toggle_fast_forward'));b(105+L/2,'menu_toggle','Menu',atalho(m,'menu_toggle'));b(160,'r3','Trocar telas',rotulo(acha('r3'),m));vao();b(90,'overlay_next','Ocultar','','o');
+   b(165,'toggle_fast_forward','Acelerar',atalho(m,'toggle_fast_forward'));b(105+L/2,'menu_toggle','Menu',atalho(m,'menu_toggle'));b(160,'r3','Trocar telas',rotulo(acha('r3'),m));if(bot){vao();b(110,'retrok_f14','Bot','F7')}vao();b(90,'overlay_next','Ocultar','','o');
    const s=(m?200:100)*f*u;o.botao('exit_emulator',W-10*u-s,y,s,a,'Sair',atalho(m,'exit_emulator'))})};
  const paginas={};
  for(const m of[0,1]){const tipo=m?'c':'t';
-  if(modo==='ds'){paginas[tipo]=[barra(m,R(H*.05))];
+  if(modo==='ds'){paginas[tipo]=[barra(m,R(H*ALTURA_BARRA))];
   }else paginas[tipo]=[folha('esq'+tipo,0,0,lado,H,o=>{const x=14*u,w=o.w-28*u,k=o.w/2,e=Math.min(1,o.w/(236*u));o.max=w;o.texto(titulo(m),k,36*u,22,COR.suave,'center',500);o.max=0;
     cruz(o,k,150*u,54*u,m);losango(o,k,340*u,64*u*e,m);linhas(o,lista(m).map(([n,t])=>[n,t==='Backspace'&&o.w<230*u?'Backsp.':t]),x,488*u,w,54*u)}),
    folha('dir'+tipo,W-lado,0,lado,H,o=>{const x=14*u,w=o.w-28*u,a=76*u,b=(y,t,...r)=>o.botao(t,x,y*u,w,a,...r),d=(y,p,q)=>{o.botao(p[0],x,y*u,w/2-5*u,a,p[1],p[2]);o.botao(q[0],x+w/2+5*u,y*u,w/2-5*u,a,q[1],q[2])};

@@ -12,22 +12,30 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // partida é um jogo aberto. Por ela o Fliperama manda ordens ao RetroArch, como carregar um
 // save, e reabre o emulador direto no save se ele não responder.
 type partida struct {
-	mu       sync.Mutex
-	c        *exec.Cmd
-	canal    *net.UDPConn // ordens ao RetroArch
-	resposta chan string
-	reabrir  *exec.Cmd
-	fim      chan struct{}
-	retro    bool
-	sis      string
-	ultimo   int64  // data do save mais novo já anunciado
-	conteudo string // nome do jogo sem a extensão, usado nos arquivos de save
+	id        string // o jogo
+	vaga      int    // lugar entre os jogos abertos: separa os arquivos de cada um
+	aviso     medidasAviso
+	sel       selecao
+	pediuSair time.Time     // último pedido para fechar
+	solto     atomic.Bool   // continua rodando quando outra janela está na frente
+	versao    chan struct{} // o RetroArch respondeu
+	mu        sync.Mutex
+	c         *exec.Cmd
+	canal     *net.UDPConn // ordens ao RetroArch
+	resposta  chan string
+	reabrir   *exec.Cmd
+	fim       chan struct{}
+	retro     bool
+	sis       string
+	ultimo    int64  // data do save mais novo já anunciado
+	conteudo  string // nome do jogo sem a extensão, usado nos arquivos de save
 }
 
 func (p *partida) abrirProcesso(c *exec.Cmd) error {
@@ -61,6 +69,12 @@ func (p *partida) ouvir() {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
+		if n > 0 && buf[0] >= '0' && buf[0] <= '9' { // resposta de VERSION
+			select {
+			case p.versao <- struct{}{}:
+			default:
+			}
+		}
 		if bytes.HasPrefix(buf[:n], []byte("LOAD_STATE_SLOT")) {
 			select {
 			case p.resposta <- "ok":
@@ -70,13 +84,13 @@ func (p *partida) ouvir() {
 	}
 }
 
-func (a *App) dirPedido() string { return filepath.Join(a.dirPainel(), "pedido") }
+func (a *App) dirPedido(vaga int) string { return filepath.Join(a.dirPainel(vaga), "pedido") }
 
-func (a *App) iniciar(c *exec.Cmd, s Sistema, j Jogo) (*partida, error) {
+func (a *App) iniciar(c *exec.Cmd, s Sistema, j Jogo, vaga int) (*partida, error) {
 	arq := filepath.Base(j.caminho)
-	p := &partida{retro: s.Emulador == "retroarch", sis: j.Sistema, conteudo: strings.TrimSuffix(arq, filepath.Ext(arq)),
+	p := &partida{id: j.ID, vaga: vaga, aviso: a.aviso, sel: a.selecao, versao: make(chan struct{}, 1), retro: s.Emulador == "retroarch", sis: j.Sistema, conteudo: strings.TrimSuffix(arq, filepath.Ext(arq)),
 		resposta: make(chan string, 1), fim: make(chan struct{})}
-	limparPasta(a.dirPedido())
+	limparPasta(a.dirPedido(p.vaga))
 	if p.retro {
 		var err error
 		if p.canal, err = net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: a.porta}); err != nil {
@@ -84,7 +98,7 @@ func (a *App) iniciar(c *exec.Cmd, s Sistema, j Jogo) (*partida, error) {
 		}
 	}
 	if p.retro {
-		a.guardarRegistro()
+		a.guardarRegistro(vaga)
 	}
 	if err := p.abrirProcesso(c); err != nil {
 		if p.canal != nil {
@@ -94,7 +108,8 @@ func (a *App) iniciar(c *exec.Cmd, s Sistema, j Jogo) (*partida, error) {
 	}
 	if p.retro {
 		go p.ouvir()
-		go a.vigiarVolume(p)
+		go a.vigiarRegistro(p)
+		go a.vigiarFrente(p)
 		go a.vigiarPedidos(p)
 	}
 	return p, nil
@@ -137,18 +152,19 @@ func limparPasta(d string) {
 
 // vigiarPedidos percebe o clique em "Meus saves": o RetroArch grava uma captura na pasta.
 func (a *App) vigiarPedidos(p *partida) {
-	p.saveNovo(a.saves()) // os que já existiam não são novidade
+	p.saveNovo(a.savesDe(p)) // os que já existiam não são novidade
 	for {
 		select {
 		case <-p.fim:
 			return
 		case <-time.After(80 * time.Millisecond):
 		}
-		if its, _ := os.ReadDir(a.dirPedido()); len(its) > 0 {
+		if its, _ := os.ReadDir(a.dirPedido(p.vaga)); len(its) > 0 {
 			time.Sleep(60 * time.Millisecond)
-			limparPasta(a.dirPedido())
+			limparPasta(a.dirPedido(p.vaga))
 			a.mu.Lock()
 			a.pedidos++
+			a.partida, a.verSair = p, 0
 			a.verSaves = a.pedidos // cada pedido abre a lista de novo, mesmo que ela pareça aberta
 			pedido := a.pedidos
 			a.mu.Unlock()
@@ -157,7 +173,7 @@ func (a *App) vigiarPedidos(p *partida) {
 			go func(n int) {
 				time.Sleep(1200 * time.Millisecond)
 				a.mu.Lock()
-				esperando := a.verSaves == n && a.selecao.pedido != n
+				esperando := a.verSaves == n && p.sel.pedido != n
 				a.mu.Unlock()
 				if esperando {
 					a.log("saves: a tela demorou")
@@ -165,7 +181,7 @@ func (a *App) vigiarPedidos(p *partida) {
 				}
 			}(pedido)
 		}
-		if s, ok := p.saveNovo(a.saves()); ok {
+		if s, ok := p.saveNovo(a.savesDe(p)); ok {
 			go a.avisar(p, s)
 		}
 	}
@@ -211,9 +227,10 @@ func (a *App) partidaAtual() *partida {
 	return a.partida
 }
 
-func (a *App) saves() []Save {
+func (a *App) saves() []Save { return a.savesDe(a.partidaAtual()) }
+
+func (a *App) savesDe(p *partida) []Save {
 	l := []Save{}
-	p := a.partidaAtual()
 	if p == nil {
 		return l
 	}
@@ -260,7 +277,7 @@ func (a *App) caminhoSave(p *partida, n int) string {
 
 func (a *App) continuar() {
 	a.mu.Lock()
-	a.verSaves = 0
+	a.verSaves, a.verSair = 0, 0
 	p := a.partida
 	a.mu.Unlock()
 	if p != nil {
@@ -287,7 +304,7 @@ func (a *App) sairDoJogo() {
 		return
 	}
 	a.mu.Lock()
-	a.verSaves = 0
+	a.verSaves, a.verSair = 0, 0
 	a.mu.Unlock()
 	if p.retro {
 		p.ordem("QUIT")
@@ -351,6 +368,7 @@ type selecao struct {
 	X, Topo, Base int // canto esquerdo, topo e base do botão, em pontos da tela
 	L, A          int // tamanho pedido pela tela
 	pedido        int
+	centro        bool // no meio da tela, e não junto do botão
 }
 
 // mostrarSelecao é chamada pela tela quando a lista já está desenhada.
@@ -361,9 +379,9 @@ func (a *App) mostrarSelecao(tam string) {
 		return
 	}
 	a.mu.Lock()
-	a.selecao.L, _ = strconv.Atoi(l)
-	a.selecao.A, _ = strconv.Atoi(h)
-	a.selecao.pedido = a.verSaves
+	p.sel.L, _ = strconv.Atoi(l)
+	p.sel.A, _ = strconv.Atoi(h)
+	p.sel.pedido, p.sel.centro = max(a.verSaves, a.verSair), a.verSair > 0
 	a.mu.Unlock()
 	trazerFliperama(a, p.pid())
 }
@@ -372,6 +390,10 @@ func (a *App) mostrarSelecao(tam string) {
 func (s selecao) lugar(lt, at int) (x, y, l, h int) {
 	const folga = 6
 	l, h = min(s.L, lt-2*folga), s.A
+	if s.centro {
+		h = min(h, at-2*folga)
+		return (lt - l) / 2, (at - h) / 2, l, h
+	}
 	x = max(folga, min(s.X, lt-l-folga))
 	if baixo, cima := at-s.Base-2*folga, s.Topo-2*folga; h <= baixo || baixo >= cima {
 		return x, s.Base + folga, l, min(h, baixo)

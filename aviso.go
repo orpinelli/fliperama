@@ -31,15 +31,13 @@ func lerPNG(arq string) (image.Image, error) {
 }
 
 // cartaoSalvo monta o aviso de um save: a imagem do momento, a data e a hora.
-func (a *App) cartaoSalvo(miniatura string, quando time.Time) (*image.RGBA, error) {
-	a.mu.Lock()
-	m := a.aviso
-	a.mu.Unlock()
-	fundo, err := lerPNG(filepath.Join(a.dirPainel(), "avisofundo.png"))
+func (a *App) cartaoSalvo(p *partida, miniatura string, quando time.Time) (*image.RGBA, error) {
+	m := p.aviso
+	fundo, err := lerPNG(filepath.Join(a.dirPainel(p.vaga), "avisofundo.png"))
 	if err != nil {
 		return nil, err
 	}
-	letras, err := lerPNG(filepath.Join(a.dirPainel(), "avisoletras.png"))
+	letras, err := lerPNG(filepath.Join(a.dirPainel(p.vaga), "avisoletras.png"))
 	if err != nil {
 		return nil, err
 	}
@@ -76,10 +74,10 @@ func (a *App) cartaoSalvo(miniatura string, quando time.Time) (*image.RGBA, erro
 
 // cartaoComEspera tenta de novo enquanto o RetroArch ainda grava a imagem do save.
 func (a *App) cartaoComEspera(p *partida, s Save, quando time.Time) (*image.RGBA, error) {
-	c, err := a.cartaoSalvo(a.caminhoSave(p, s.N)+".png", quando)
+	c, err := a.cartaoSalvo(p, a.caminhoSave(p, s.N)+".png", quando)
 	for i := 0; i < 20 && err != nil; i++ {
 		time.Sleep(100 * time.Millisecond)
-		c, err = a.cartaoSalvo(a.caminhoSave(p, s.N)+".png", quando)
+		c, err = a.cartaoSalvo(p, a.caminhoSave(p, s.N)+".png", quando)
 	}
 	return c, err
 }

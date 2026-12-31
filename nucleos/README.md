@@ -32,7 +32,8 @@ No Pokéathlon, o jogador escolhe a equipe e assiste (`core/autopilot.cpp`). Em 
 que o jogo usa para os adversários passa a cuidar também da equipe do jogador; nas outras cinco, o
 núcleo lê as posições na memória e move uma caneta virtual. A equipe compete com os atributos no
 máximo, os adversários com os atributos no mínimo, e nenhum deles termina à frente. Tocar na tela
-devolve o controle por dois segundos. Só vale para o jogo com o mod; o original não é alterado.
+devolve o controle por dois segundos. O botão Bot, na barra acima do jogo, ou a tecla F7 liga e
+desliga o piloto; a escolha fica guardada. No jogo original, ele começa desligado.
 
 ## Como compilar
 

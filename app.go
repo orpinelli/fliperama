@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -34,16 +35,16 @@ type Dados struct {
 }
 
 type App struct {
-	mu      sync.Mutex
-	base    string
-	cat     Catalogo
-	dados   Dados
-	jogos   map[string]Jogo
-	inst    Instalacao
-	rodando string
-	erro    string
-	chave   string
-	logf    *os.File
+	mu       sync.Mutex
+	base     string
+	cat      Catalogo
+	dados    Dados
+	jogos    map[string]Jogo
+	inst     Instalacao
+	partidas []*partida // jogos abertos agora, no máximo maxJogos
+	erro     string
+	chave    string
+	logf     *os.File
 
 	errosInst      map[string]string // protegido por inst
 	capasMu        sync.Mutex
@@ -55,11 +56,12 @@ type App struct {
 	selecao        selecao      // idem
 	falhasSeguidas int          // idem: aberturas do núcleo próprio que falharam agora
 	verSaves       int          // idem: número do último pedido da lista de saves; 0 quando fechada
+	verSair        int          // idem: número do último pedido para fechar o jogo; 0 quando não há
 	pedidos        int          // idem
 	porta          int          // idem: porta das ordens ao RetroArch
 	usandoNucleo   string       // idem: versão do núcleo próprio em uso
 	pad            string       // idem: controle conectado
-	partida        *partida     // idem
+	partida        *partida     // idem: o jogo de que a tela está tratando, entre os abertos
 	impMu          sync.Mutex   // uma importação por vez
 	impSeq         int
 	pendentes      map[string]*sessao
@@ -140,7 +142,6 @@ type Estado struct {
 	Jogos      []Jogo            `json:"jogos"`
 	Emuladores []Emulador        `json:"emuladores"`
 	Base       string            `json:"base"`
-	Rodando    string            `json:"rodando"`
 	Atalhos    map[string]string `json:"atalhos"`
 	Erro       string            `json:"erro"`
 }
@@ -148,7 +149,7 @@ type Estado struct {
 func (a *App) estado() Estado {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	e := Estado{Base: a.base, Atalhos: a.atalhos(), Rodando: a.rodando, Jogos: []Jogo{}}
+	e := Estado{Base: a.base, Atalhos: a.atalhos(), Jogos: []Jogo{}}
 	logos := indiceImagens(filepath.Join(a.base, "imagens", "logos"))
 	url := func(p, n string) string { return "img/" + p + "/" + escapar(n) }
 	for _, x := range a.cat.Empresas {
@@ -227,8 +228,12 @@ func escapar(s string) string {
 func (a *App) jogar(id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.rodando != "" {
-		return fmt.Errorf("Já existe um jogo aberto. Feche-o primeiro.")
+	for _, p := range a.partidas {
+		if p.id == id { // já está aberto: volta para ele
+			a.partida, a.verSaves, a.verSair = p, 0, 0
+			go trazerJogo(a, p.pid())
+			return nil
+		}
 	}
 	j, ok := a.jogos[id]
 	if !ok {
@@ -243,16 +248,21 @@ func (a *App) jogar(id string) error {
 		a.salvar()
 		return nil
 	}
-	c, err := a.comando(s, j)
+	if len(a.partidas) >= maxJogos {
+		return fmt.Errorf("Já há dois jogos abertos. Feche um deles para abrir outro.")
+	}
+	vaga := a.vagaLivre()
+	c, err := a.comando(s, j, vaga)
 	if err != nil {
 		return err
 	}
 	a.log("abrindo %v", c.Args)
-	pt, err := a.iniciar(c, s, j)
+	pt, err := a.iniciar(c, s, j, vaga)
 	if err != nil {
 		return fmt.Errorf("O emulador não abriu: %v", err)
 	}
-	a.rodando, a.erro, a.partida, a.verSaves = id, "", pt, 0
+	a.partidas = append(a.partidas, pt)
+	a.erro, a.partida, a.verSaves, a.verSair = "", pt, 0, 0
 	inicio := time.Now()
 	a.dados.Ultima[id] = inicio.Unix()
 	a.salvar()
@@ -260,7 +270,13 @@ func (a *App) jogar(id string) error {
 		err := pt.esperar()
 		durou := time.Since(inicio)
 		a.mu.Lock()
-		a.rodando, a.partida, a.verSaves = "", nil, 0
+		a.partidas = slices.DeleteFunc(a.partidas, func(p *partida) bool { return p == pt })
+		if a.partida == pt {
+			a.partida, a.verSaves, a.verSair = nil, 0, 0
+			if len(a.partidas) > 0 {
+				a.partida = a.partidas[0]
+			}
+		}
 		a.dados.Segundos[id] += int64(durou.Seconds())
 		if err != nil && durou < 8*time.Second {
 			a.erro = "O emulador fechou logo ao abrir. Confira se o jogo está completo e se a BIOS está na pasta."
@@ -327,7 +343,7 @@ func (a *App) rotas() http.Handler {
 		}
 		resp(w, true)
 	})
-	m.HandleFunc("POST /api/sair", func(w http.ResponseWriter, r *http.Request) { a.sairDoJogo(); resp(w, true) })
+	m.HandleFunc("POST /api/sair", func(w http.ResponseWriter, r *http.Request) { a.focar(corpo(r)); a.sairDoJogo(); resp(w, true) })
 	m.HandleFunc("POST /api/tecla", func(w http.ResponseWriter, r *http.Request) {
 		var v struct{ Sis, Bot, Tecla string }
 		json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<12)).Decode(&v)
@@ -344,7 +360,9 @@ func (a *App) rotas() http.Handler {
 		resp(w, true)
 	})
 	m.HandleFunc("POST /api/bluetooth", func(w http.ResponseWriter, r *http.Request) { abrir("ms-settings:bluetooth"); resp(w, true) })
-	m.HandleFunc("POST /api/continuar", func(w http.ResponseWriter, r *http.Request) { a.continuar(); resp(w, true) })
+	m.HandleFunc("POST /api/continuar", func(w http.ResponseWriter, r *http.Request) { a.focar(corpo(r)); a.continuar(); resp(w, true) })
+	m.HandleFunc("POST /api/soltar", func(w http.ResponseWriter, r *http.Request) { a.soltar(corpo(r)); resp(w, true) })
+	m.HandleFunc("POST /api/outro", func(w http.ResponseWriter, r *http.Request) { a.escolherOutro(); resp(w, true) })
 	m.HandleFunc("POST /api/selecao", func(w http.ResponseWriter, r *http.Request) { a.mostrarSelecao(corpo(r)); resp(w, true) })
 	m.HandleFunc("POST /api/apagarsave", func(w http.ResponseWriter, r *http.Request) {
 		if arq := a.arquivoSave(corpo(r)); arq != "" {
@@ -364,7 +382,7 @@ func (a *App) rotas() http.Handler {
 	m.HandleFunc("GET /api/estado", func(w http.ResponseWriter, r *http.Request) { resp(w, a.estado()) })
 	m.HandleFunc("GET /api/situacao", func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
-		v := map[string]any{"rodando": a.rodando, "erro": a.erro, "capas": a.capasVer, "saves": a.verSaves}
+		v := map[string]any{"abertos": a.abertos(), "sair": a.verSair, "erro": a.erro, "capas": a.capasVer, "saves": a.verSaves}
 		a.erro = ""
 		a.mu.Unlock()
 		a.inst.Lock()

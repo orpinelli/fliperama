@@ -242,7 +242,7 @@ func mapaDaROM(caminho string) (saida []byte, err error) {
 		binary.LittleEndian.PutUint32(nomes[k*8:], le32(nomes, k*8)+pn+uint32(len(nomes)))
 	}
 	var s bytes.Buffer
-	s.WriteString("FLMAPA04IPKE")
+	s.WriteString("FLMAPA05IPKE")
 	for _, v := range []uint32{0x021D4158, 0x021D2228, 0x020F6BE0, 540, atlas, pc, nCidades, pl, nLugares, pn, 0x020FCA74, 0x021D1068, pic, pi, uint32(len(icones) / 1024), 0x021E8361, pr} {
 		binary.Write(&s, binary.LittleEndian, v)
 	}
@@ -390,12 +390,14 @@ func nomesDosLugares(r *romDS) (tabela, letras, relogio, desRelogio []byte, err 
 			return maiuscula + int(c-'A')
 		case c == 'á':
 			return aAgudo
+		case c == ' ':
+			return 0x1DE
 		case c == ':':
 			return doisPontos
 		}
 		return minuscula + int(c-'a')
 	}
-	sinais := []string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", ":", "Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"}
+	sinais := []string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", ":", "Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Bot ligado", "Bot desligado"}
 	for _, t := range sinais {
 		var g []int
 		larg := 0

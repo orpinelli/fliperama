@@ -343,7 +343,7 @@ func (a *App) instalar(id string) {
 
 // ---- execução ----
 
-func (a *App) comando(s Sistema, j Jogo) (*exec.Cmd, error) {
+func (a *App) comando(s Sistema, j Jogo, vaga int) (*exec.Cmd, error) {
 	jogo := j.caminho
 	e := acharEmulador(s.Emulador)
 	if e == nil {
@@ -380,7 +380,7 @@ func (a *App) comando(s Sistema, j Jogo) (*exec.Cmd, error) {
 		if err := a.opcoesNucleo(dir, s.ID); err != nil {
 			a.log("opções: %v", err)
 		}
-		cfg, err := a.configRetroarch(s)
+		cfg, err := a.configRetroarch(s, vaga)
 		if err != nil {
 			return nil, err
 		}
@@ -428,7 +428,7 @@ func (a *App) faltaBios(sis string) string {
 // sysDolphin é a pasta de apoio sem a qual o suporte a GameCube não funciona.
 func (a *App) sysDolphin() string { return filepath.Join(a.base, "bios", "dolphin-emu", "Sys") }
 
-func (a *App) configRetroarch(s Sistema) (string, error) {
+func (a *App) configRetroarch(s Sistema, vaga int) (string, error) {
 	p := func(x ...string) string {
 		d := filepath.Join(append([]string{a.base}, x...)...)
 		os.MkdirAll(d, 0o755)
@@ -453,9 +453,10 @@ func (a *App) configRetroarch(s Sistema) (string, error) {
 		linhas = append(linhas, `input_libretro_device_p1 = "769"`) // Wii Remote com Nunchuk
 	}
 	a.porta = portaLivre()
+	// quem pausa o jogo fora da frente é o Fliperama (vigiarFrente), que sabe quais devem continuar;
 	// cada "Salvar" cria um save novo; a lista abre quando o RetroArch grava uma captura em "pedido"
-	linhas = append(linhas, `savestate_auto_index = "true"`, `savestate_max_keep = "0"`, `network_cmd_enable = "true"`, fmt.Sprintf(`network_cmd_port = "%d"`, a.porta), `pause_nonactive = "true"`,
-		`screenshot_directory = "`+p("emuladores", "painel", "pedido")+`"`, `screenshots_in_content_dir = "false"`, `sort_screenshots_by_content_enable = "false"`,
+	linhas = append(linhas, `savestate_auto_index = "true"`, `savestate_max_keep = "0"`, `network_cmd_enable = "true"`, fmt.Sprintf(`network_cmd_port = "%d"`, a.porta), `pause_nonactive = "false"`, `pause_on_disconnect = "false"`,
+		`screenshot_directory = "`+p("emuladores", filepath.Base(a.dirPainel(vaga)), "pedido")+`"`, `screenshots_in_content_dir = "false"`, `sort_screenshots_by_content_enable = "false"`,
 		`video_gpu_screenshot = "false"`, `notification_show_save_state = "false"`, `notification_show_screenshot = "false"`, `notification_show_screenshot_flash = "0"`)
 	if s.ID == "nds" { // o núcleo próprio já entrega o som no tempo certo ao acelerar
 		linhas = append(linhas, `fastforward_ratio = "4.000000"`, `audio_fastforward_speedup = "false"`)
@@ -465,13 +466,13 @@ func (a *App) configRetroarch(s Sistema) (string, error) {
 	// o Fliperama mostra o volume e os avisos; as mensagens do RetroArch ficariam por cima
 	linhas = append(linhas, fmt.Sprintf(`audio_volume = "%.6f"`, dbDoVolume(a.dados.volume())), `audio_mute_enable = "false"`,
 		`menu_enable_widgets = "false"`, `video_font_enable = "false"`)
-	linhas = append(linhas, `log_verbosity = "true"`, `log_to_file = "true"`, `log_to_file_timestamp = "false"`, `log_dir = "`+p("emuladores", "registro")+`"`)
-	linhas = append(linhas, a.linhasPainel()...)
+	linhas = append(linhas, `log_verbosity = "true"`, `log_to_file = "true"`, `log_to_file_timestamp = "false"`, `log_dir = "`+p("emuladores", filepath.Base(a.dirVaga("registro", vaga)))+`"`)
+	linhas = append(linhas, a.linhasPainel(vaga)...)
 	linhas = append(linhas, teclasRetroarch(a.controleDe(s.ID), a.atalhos())...)
 	linhas = append(linhas, atalhosControle(a.pad)...)
 	if s.ID == "nds" && a.pad != "xbox" {
 		linhas = append(linhas, gatilhosDS()...)
 	}
-	arq := filepath.Join(a.base, "emuladores", "fliperama-retroarch.cfg")
+	arq := a.dirVaga("fliperama-retroarch", vaga) + ".cfg"
 	return arq, os.WriteFile(arq, []byte(strings.Join(linhas, "\n")+"\n"), 0o644)
 }

@@ -126,23 +126,24 @@ func TestMudarTecla(t *testing.T) {
 
 // A imagem do save às vezes ainda está sendo gravada quando o aviso é montado.
 func TestCartaoEsperaImagem(t *testing.T) {
-	a := &App{base: t.TempDir(), aviso: medidasAviso{PX: 2, PY: 2, PW: 40, PH: 20, TX: 50, TY: 5, CW: 4, CH: 8, Letras: "0123456789/: "}}
+	av := medidasAviso{PX: 2, PY: 2, PW: 40, PH: 20, TX: 50, TY: 5, CW: 4, CH: 8, Letras: "0123456789/: "}
+	a := &App{base: t.TempDir()}
 	d := filepath.Join(a.base, "saves", "nds", "estados")
 	os.MkdirAll(d, 0o755)
-	os.MkdirAll(a.dirPainel(), 0o755)
+	os.MkdirAll(a.dirPainel(0), 0o755)
 	gravar := func(arq string, w, h int) []byte {
 		var b bytes.Buffer
 		png.Encode(&b, image.NewRGBA(image.Rect(0, 0, w, h)))
 		os.WriteFile(arq, b.Bytes(), 0o644)
 		return b.Bytes()
 	}
-	gravar(filepath.Join(a.dirPainel(), "avisofundo.png"), 160, 30)
-	gravar(filepath.Join(a.dirPainel(), "avisoletras.png"), 52, 8)
-	p := &partida{sis: "nds", conteudo: "J"}
+	gravar(filepath.Join(a.dirPainel(0), "avisofundo.png"), 160, 30)
+	gravar(filepath.Join(a.dirPainel(0), "avisoletras.png"), 52, 8)
+	p := &partida{sis: "nds", conteudo: "J", aviso: av}
 	foto := filepath.Join(d, "J.state1.png")
 	inteira := gravar(foto, 768, 384)
 	os.WriteFile(foto, inteira[:len(inteira)/2], 0o644)
-	if _, err := a.cartaoSalvo(foto, time.Now()); err == nil {
+	if _, err := a.cartaoSalvo(p, foto, time.Now()); err == nil {
 		t.Fatal("deveria recusar a imagem pela metade")
 	}
 	go func() { time.Sleep(250 * time.Millisecond); os.WriteFile(foto, inteira, 0o644) }()

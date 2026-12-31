@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -29,14 +30,28 @@ type painel struct {
 
 var rePainel = regexp.MustCompile(`^[a-z0-9]{1,20}\.png$`)
 
-func (a *App) dirPainel() string { return filepath.Join(a.base, "emuladores", "painel") }
+// dirVaga separa os arquivos de cada jogo aberto: "painel" no primeiro, "painel2" no segundo.
+func (a *App) dirVaga(nome string, vaga int) string {
+	if vaga > 0 {
+		nome += strconv.Itoa(vaga + 1)
+	}
+	return filepath.Join(a.base, "emuladores", nome)
+}
+
+func (a *App) dirPainel(vaga int) string { return a.dirVaga("painel", vaga) }
 
 func (a *App) gravarPainel(r *http.Request) error {
 	var p painel
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 40<<20)).Decode(&p); err != nil {
 		return err
 	}
-	d := a.dirPainel()
+	a.mu.Lock()
+	vaga := a.vagaLivre()
+	a.mu.Unlock()
+	if vaga >= maxJogos {
+		return nil // o aviso de que não cabe outro jogo vem ao abrir
+	}
+	d := a.dirPainel(vaga)
 	os.MkdirAll(d, 0o755)
 	for n, v := range p.Imgs {
 		if !rePainel.MatchString(n) {
@@ -61,14 +76,14 @@ func (a *App) gravarPainel(r *http.Request) error {
 }
 
 // linhasPainel liga o painel recém-desenhado. Sem ele, o jogo abre do mesmo jeito.
-func (a *App) linhasPainel() []string {
+func (a *App) linhasPainel(vaga int) []string {
 	if !a.painelPronto {
 		return []string{`input_overlay_enable = "false"`}
 	}
 	a.painelPronto = false
 	l := []string{
 		`input_overlay_enable = "true"`,
-		`input_overlay = "` + filepath.ToSlash(filepath.Join(a.dirPainel(), "painel.cfg")) + `"`,
+		`input_overlay = "` + filepath.ToSlash(filepath.Join(a.dirPainel(vaga), "painel.cfg")) + `"`,
 		`input_overlay_opacity = "1.000000"`,
 		`input_overlay_show_mouse_cursor = "true"`,
 		`input_overlay_hide_when_gamepad_connected = "false"`,

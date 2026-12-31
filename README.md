@@ -20,6 +20,9 @@ você possui.
 - Mostra ao lado do jogo as teclas de cada videogame e botões de salvar, volume e menu. Sempre que
   possível, a tecla é a própria letra do botão.
 - Permite trocar as teclas de cada videogame e os atalhos, na tela Controles.
+- Mantém até dois jogos abertos. O que está fora da frente fica pausado ou, se você preferir,
+  continua rodando.
+- Pede confirmação antes de fechar um jogo; apertar Esc de novo confirma.
 - Salva em qualquer momento, quantas vezes você quiser, e volta a qualquer ponto por uma lista com
   imagem, data e hora (exceto PS2 e PS3, que usam os próprios emuladores, e Wii U e PS Vita).
 - No Nintendo DS, mostra a tela principal grande e a de toque ao lado.
@@ -73,6 +76,7 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o F
 | `emuladores.go`, `teclas.go` | instalam e configuram os emuladores |
 | `painel.go`, `web/painel.js` | desenham as teclas e os botões ao lado do jogo |
 | `saves.go`, `aviso.go` | lista de saves, carregamento e aviso de jogo salvo |
+| `sair.go` | dois jogos abertos, pausa e confirmação ao fechar |
 | `capas.go` | busca as capas |
 | `sistemas.json` | lista de videogames e emuladores |
 | `web/index.html` | tela do aplicativo |

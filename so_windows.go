@@ -178,7 +178,10 @@ const (
 // virarSelecao tira a moldura da janela e a põe junto do botão "Meus saves", sobre o jogo.
 func virarSelecao(a *App, h, jogo uintptr) {
 	a.mu.Lock()
-	s := a.selecao
+	var s selecao
+	if a.partida != nil {
+		s = a.partida.sel
+	}
 	a.mu.Unlock()
 	var t retangulo
 	if s.L < 1 || s.A < 1 || s.Base < 1 || jogo == 0 {
@@ -213,6 +216,24 @@ func voltarJanela() {
 	h, r := hwndFliperama, normal.lugar
 	chamar("SetWindowLongPtrW", h, gwlEstilo, normal.estilo)
 	chamar("SetWindowPos", h, 0, uintptr(r.Esq), uintptr(r.Topo), uintptr(r.Dir-r.Esq), uintptr(r.Base-r.Topo), swpMoldura|swpNaoAtivar|swpSemZ|swpNaoEspe)
+}
+
+// jogoNaFrente diz se a janela em uso é a do jogo.
+func jogoNaFrente(pid int) bool {
+	h := chamar("GetForegroundWindow")
+	var dono uint32
+	user32.NewProc("GetWindowThreadProcessId").Call(h, uintptr(unsafe.Pointer(&dono)))
+	return h != 0 && int(dono) == pid
+}
+
+// mostrarFliperama deixa a janela no tamanho normal, à frente do jogo, para escolher outro.
+func mostrarFliperama() {
+	if hwndFliperama == 0 {
+		return
+	}
+	voltarJanela()
+	chamar("SetWindowPos", hwndFliperama, ^uintptr(1), 0, 0, 0, 0, swpSoOrdem|swpNaoAtivar)
+	ativar(hwndFliperama)
 }
 
 // trazerJogo devolve a tela ao emulador.
