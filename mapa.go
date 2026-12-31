@@ -220,7 +220,7 @@ func mapaDaROM(caminho string) (saida []byte, err error) {
 		return nil, errors.New("tabela de cidades fora do lugar")
 	}
 
-	nomes, letras, err := nomesDosLugares(r)
+	nomes, letras, relogio, desRelogio, err := nomesDosLugares(r)
 	if err != nil {
 		return nil, err
 	}
@@ -230,20 +230,23 @@ func mapaDaROM(caminho string) (saida []byte, err error) {
 		return nil, err
 	}
 
-	const tamCab = 76
+	const tamCab = 80
 	pos := uint32(tamCab)
 	secao := func(n int) uint32 { x := pos; pos += uint32(n+3) &^ 3; return x }
 	atlas, pc, pl, pn := secao(len(img)), secao(len(tabCidades)), secao(len(tabLugares)), secao(len(nomes)+len(letras))
-	pic, pi := secao(len(coresIcones)), secao(len(icones))
+	pic, pi, pr := secao(len(coresIcones)), secao(len(icones)), secao(len(relogio)+len(desRelogio))
+	for k := 0; k < len(relogio); k += 8 {
+		binary.LittleEndian.PutUint32(relogio[k:], le32(relogio, k)+pr+uint32(len(relogio)))
+	}
 	for k := 0; k < 256; k++ {
 		binary.LittleEndian.PutUint32(nomes[k*8:], le32(nomes, k*8)+pn+uint32(len(nomes)))
 	}
 	var s bytes.Buffer
-	s.WriteString("FLMAPA03IPKE")
-	for _, v := range []uint32{0x021D4158, 0x021D2228, 0x020F6BE0, 540, atlas, pc, nCidades, pl, nLugares, pn, 0x020FCA74, 0x021D1068, pic, pi, uint32(len(icones) / 1024), 0x021E8361} {
+	s.WriteString("FLMAPA04IPKE")
+	for _, v := range []uint32{0x021D4158, 0x021D2228, 0x020F6BE0, 540, atlas, pc, nCidades, pl, nLugares, pn, 0x020FCA74, 0x021D1068, pic, pi, uint32(len(icones) / 1024), 0x021E8361, pr} {
 		binary.Write(&s, binary.LittleEndian, v)
 	}
-	for _, x := range [][]byte{img, tabCidades, tabLugares, append(nomes, letras...), coresIcones, icones} {
+	for _, x := range [][]byte{img, tabCidades, tabLugares, append(nomes, letras...), coresIcones, icones, append(relogio, desRelogio...)} {
 		s.Write(x)
 		for s.Len()&3 != 0 {
 			s.WriteByte(0)
@@ -313,23 +316,42 @@ func cor15(c uint16) uint32 {
 	return 0xFF000000 | v(0)<<16 | v(5)<<8 | v(10)
 }
 
-// nomesDosLugares desenha cada nome com a fonte do jogo, um byte por ponto e 16 linhas.
-func nomesDosLugares(r *romDS) (tabela, letras []byte, err error) {
+// nomesDosLugares desenha cada nome com a fonte do jogo, um byte por ponto e 16 linhas; e também o
+// que o relógio usa: os dez algarismos, os dois-pontos e os dias da semana, a partir de domingo.
+func nomesDosLugares(r *romDS) (tabela, letras, relogio, desRelogio []byte, err error) {
 	textos, err := r.achar("a", "0", "2", "7")
 	if err == nil {
 		textos, err = narc(textos, 279)
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	fonte, err := r.achar("a", "0", "1", "6")
 	if err == nil {
 		fonte, err = narc(fonte, 0)
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	larguras, qtd := int(le32(fonte, 4)), int(le32(fonte, 8))
+	desenhar := func(g []int, larg int) []byte {
+		des := make([]byte, larg*16)
+		px := 0
+		for _, c := range g {
+			w := int(fonte[larguras+c])
+			for y := 0; y < 16; y++ {
+				for x := 0; x < w && x < 16; x++ {
+					// quatro ladrilhos de 8x8, dois bits por ponto; a sombra (2) fica de fora
+					o := 16 + c*64 + (y/8*2+x/8)*16 + y%8*2
+					if le16(fonte, o)>>(14-2*(x%8))&3 == 1 {
+						des[y*larg+px+x] = 1
+					}
+				}
+			}
+			px += w
+		}
+		return des
+	}
 	tabela = make([]byte, 256*8)
 	n, chave := int(le16(textos, 0)), uint32(le16(textos, 2))
 	for t := 0; t < n && t < 256; t++ {
@@ -354,24 +376,36 @@ func nomesDosLugares(r *romDS) (tabela, letras []byte, err error) {
 		if larg > 240 {
 			continue
 		}
-		des := make([]byte, larg*16)
-		px := 0
-		for _, c := range g {
-			w := int(fonte[larguras+c])
-			for y := 0; y < 16; y++ {
-				for x := 0; x < w && x < 16; x++ {
-					// quatro ladrilhos de 8x8, dois bits por ponto; a sombra (2) fica de fora
-					o := 16 + c*64 + (y/8*2+x/8)*16 + y%8*2
-					if le16(fonte, o)>>(14-2*(x%8))&3 == 1 {
-						des[y*larg+px+x] = 1
-					}
-				}
-			}
-			px += w
-		}
+		des := desenhar(g, larg)
 		binary.LittleEndian.PutUint32(tabela[t*8:], uint32(len(letras)))
 		binary.LittleEndian.PutUint32(tabela[t*8+4:], uint32(larg))
 		letras = append(letras, des...)
 	}
-	return tabela, letras, nil
+	const zero, maiuscula, minuscula, doisPontos, aAgudo = 0x121, 0x12B, 0x145, 0x1C4, 0x180
+	codigo := func(c rune) int {
+		switch {
+		case c >= '0' && c <= '9':
+			return zero + int(c-'0')
+		case c >= 'A' && c <= 'Z':
+			return maiuscula + int(c-'A')
+		case c == 'á':
+			return aAgudo
+		case c == ':':
+			return doisPontos
+		}
+		return minuscula + int(c-'a')
+	}
+	sinais := []string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", ":", "Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"}
+	for _, t := range sinais {
+		var g []int
+		larg := 0
+		for _, c := range t {
+			g = append(g, codigo(c)-1)
+			larg += int(fonte[larguras+codigo(c)-1])
+		}
+		relogio = binary.LittleEndian.AppendUint32(relogio, uint32(len(desRelogio)))
+		relogio = binary.LittleEndian.AppendUint32(relogio, uint32(larg))
+		desRelogio = append(desRelogio, desenhar(g, larg)...)
+	}
+	return tabela, letras, relogio, desRelogio, nil
 }

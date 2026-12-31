@@ -283,12 +283,47 @@ index 0000000..f1c3aab
 +        std::array<std::chrono::steady_clock::time_point, 48> _times {};
 +    };
 +}
+diff --git a/src/libretro/input/cursor.cpp b/src/libretro/input/cursor.cpp
+index 98b8766..4010255 100644
+--- a/src/libretro/input/cursor.cpp
++++ b/src/libretro/input/cursor.cpp
+@@ -68,8 +68,16 @@ void CursorState::Update(const CoreConfig& config, const ScreenLayoutData& layou
+ 
+     if (_touchMode == TouchMode::Pointer || _touchMode == TouchMode::Auto) {
+         _pointerRawPosition = pointer.RawPosition();
+-        _pointerCursorTouching = pointer.IsTouching();
++        const bool touchedBefore = _pointerHeld;
++        _pointerHeld = pointer.IsTouching();
+         _pointerCursorPosition = layout.TransformPointerInput(_pointerRawPosition);
++        if (!_pointerHeld)
++            _pointerIgnored = false;
++        else if (!touchedBefore && IsLargeScreenLayout(layout.Layout()))
++            // Fliperama: a click on the game's map (or on the other screen) isn't a touch;
++            // but a touch that starts on the touch screen may still slide out of it
++            _pointerIgnored = !all(glm::openBounded(_pointerCursorPosition, ivec2(-1), NDS_SCREEN_SIZE<int>));
++        _pointerCursorTouching = _pointerHeld && !_pointerIgnored;
+         _hybridTouchPosition = layout.TransformPointerInputToHybridScreen(_pointerRawPosition);
+ 
+         if (pointer.CursorActive()) {
+diff --git a/src/libretro/input/cursor.hpp b/src/libretro/input/cursor.hpp
+index 774b10b..7ddebbe 100644
+--- a/src/libretro/input/cursor.hpp
++++ b/src/libretro/input/cursor.hpp
+@@ -65,6 +65,8 @@ namespace MelonDsDs {
+         glm::uvec2 _consoleTouchPosition;
+         bool _isTouchReleased;
+         bool _pointerCursorTouching;
++        bool _pointerHeld = false;
++        bool _pointerIgnored = false;
+         bool _joypadCursorTouching;
+         retro_perf_tick_t _joypadCursorLastUpdate;
+         retro_perf_tick_t _pointerCursorLastUpdate;
 diff --git a/src/libretro/render/gamemap.cpp b/src/libretro/render/gamemap.cpp
 new file mode 100644
-index 0000000..0eac695
+index 0000000..cfef5a3
 --- /dev/null
 +++ b/src/libretro/render/gamemap.cpp
-@@ -0,0 +1,446 @@
+@@ -0,0 +1,518 @@
 +// A game's own map, always on screen. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "gamemap.hpp"
@@ -305,7 +340,7 @@ index 0000000..0eac695
 +using namespace melonDS;
 +
 +namespace {
-+    // File: "FLMAPA03", game code, addresses, then the sections (offsets in the header)
++    // File: "FLMAPA04", game code, addresses, then the sections (offsets in the header)
 +    struct Header {
 +        char Magic[8];
 +        char Game[4];
@@ -325,8 +360,10 @@ index 0000000..0eac695
 +        u32 IconsAt;      // 32x32, 1 byte per pixel, 0 is transparent; one for each species
 +        u32 IconCount;
 +        u32 Flip; // the function that runs the Voltorb Flip minigame
++        u32 SignsAt; // like NamesAt: ten digits, the colon and the days of the week, from Sunday
 +    };
-+    static_assert(sizeof(Header) == 76);
++    static_assert(sizeof(Header) == 80);
++    constexpr u32 SIGNS = 18;
 +
 +    constexpr unsigned ATLAS = 512, CELL = 8, MAP_CELLS_X = 47, MAP_CELLS_Y = 20;
 +    constexpr unsigned MAP_WIDTH = MAP_CELLS_X * CELL, MAP_HEIGHT = MAP_CELLS_Y * CELL;
@@ -334,7 +371,7 @@ index 0000000..0eac695
 +    constexpr unsigned SKIP = 2 * CELL, MAP_SHOWN = MAP_HEIGHT - 3 * CELL;
 +    constexpr unsigned BAND = MelonDsDs::GameMap::HEIGHT - MAP_SHOWN;
 +    constexpr unsigned ICON = 32, NAME_Y = 2, ICONS_Y = 20;
-+    constexpr u32 BACKGROUND = 0xFF17131F, WHITE = 0xFFF6F0E4, RED = 0xFFE0143C, DARK = 0xFF1A1020;
++    constexpr u32 BACKGROUND = 0xFF17131F, WHITE = 0xFFF6F0E4, RED = 0xFFE0143C, DARK = 0xFF1A1020, QUIET = 0xFFA79FB8;
 +    // How many columns of the map the game shows: Johto, then Indigo Plateau, then all of Kanto
 +    constexpr unsigned COLUMNS[] = { 27, 30, MAP_CELLS_X };
 +
@@ -391,13 +428,13 @@ index 0000000..0eac695
 +
 +    const auto& h = *reinterpret_cast<const Header*>(_file.data());
 +    const u64 total = _file.size();
-+    const bool good = memcmp(h.Magic, "FLMAPA03", 8) == 0
++    const bool good = memcmp(h.Magic, "FLMAPA04", 8) == 0
 +        && memcmp(h.Game, nds.GetNDSCart()->GetHeader().GameCode, 4) == 0
 +        && h.TownCount < 256 && h.PlaceCount < 1024 && !(h.AtlasAt & 3) && !(h.NamesAt & 3)
 +        && u64(h.AtlasAt) + ATLAS * ATLAS * 4 <= total && u64(h.TownsAt) + h.TownCount * 14 <= total
 +        && u64(h.PlacesAt) + h.PlaceCount * 16 <= total && u64(h.NamesAt) + 256 * 8 <= total
 +        && !(h.IconColorsAt & 3) && u64(h.IconColorsAt) + 256 * 4 <= total
-+        && h.IconCount < 4096 && u64(h.IconsAt) + h.IconCount * ICON * ICON <= total;
++        && !(h.SignsAt & 3) && u64(h.SignsAt) + SIGNS * 8 <= total && h.IconCount < 4096 && u64(h.IconsAt) + h.IconCount * ICON * ICON <= total;
 +    if (!good)
 +        _file.clear();
 +}
@@ -600,7 +637,7 @@ index 0000000..0eac695
 +    }
 +}
 +
-+void MelonDsDs::GameMap::Draw(const NDS& nds, uint32_t* dst, size_t stride) noexcept {
++void MelonDsDs::GameMap::Draw(const NDS& nds, uint32_t* dst, size_t stride, int mouseX, int mouseY) noexcept {
 +    if (!_loaded)
 +        Load(nds);
 +    if (_file.empty())
@@ -624,16 +661,45 @@ index 0000000..0eac695
 +    for (unsigned y = 0; y < HEIGHT; ++y)
 +        std::fill_n(dst + y * stride, WIDTH, BACKGROUND);
 +
-+    // The name of the place, centered above the map
-+    const u32 mapsec = Read32(nds, h.Maps + _mapId * 24 + 16) >> 16 & 0xFF;
-+    const auto* name = reinterpret_cast<const u32*>(_file.data() + h.NamesAt) + mapsec * 2;
-+    if (name[1] > 0 && name[1] <= WIDTH && u64(name[0]) + name[1] * 16 <= _file.size()) {
++    const auto nameWidth = [&](u32 mapId) -> int {
++        const u32 mapsec = Read32(nds, h.Maps + mapId * 24 + 16) >> 16 & 0xFF;
++        const auto* name = reinterpret_cast<const u32*>(_file.data() + h.NamesAt) + mapsec * 2;
++        return name[1] <= WIDTH && u64(name[0]) + name[1] * 16 <= _file.size() ? name[1] : 0;
++    };
++    const auto write = [&](u32 mapId, int x0, int y0) {
++        const u32 mapsec = Read32(nds, h.Maps + mapId * 24 + 16) >> 16 & 0xFF;
++        const auto* name = reinterpret_cast<const u32*>(_file.data() + h.NamesAt) + mapsec * 2;
 +        const u8* pixels = _file.data() + name[0];
-+        for (unsigned y = 0; y < 16; ++y)
-+            for (unsigned x = 0; x < name[1]; ++x)
-+                if (pixels[y * name[1] + x])
-+                    put((WIDTH - name[1]) / 2 + x, NAME_Y + y, WHITE);
++        const int width = nameWidth(mapId);
++        for (int p = 0; p < width * 16; ++p)
++            if (pixels[p])
++                put(x0 + p % width, y0 + p / width, WHITE);
++    };
++
++    // The day of the week and the time in the game, in the corner
++    int clockX = WIDTH;
++    const u32 day = Read32(nds, h.Clock - 4), hour = Read32(nds, h.Clock), minute = Read32(nds, h.Clock + 4);
++    if (day < 7 && hour < 24 && minute < 60 && Read32(nds, h.Clock - 12) != 0) {
++        const u32 text[] = { 11 + day, SIGNS, hour / 10, hour % 10, 10, minute / 10, minute % 10 };
++        const auto* signs = reinterpret_cast<const u32*>(_file.data() + h.SignsAt);
++        const auto width = [&](u32 sign) -> int { return sign < SIGNS ? std::min(signs[sign * 2 + 1], 64u) : 4; };
++        clockX -= 5;
++        for (const u32 sign : text)
++            clockX -= width(sign);
++        int x0 = clockX;
++        for (const u32 sign : text) {
++            if (sign < SIGNS && u64(signs[sign * 2]) + width(sign) * 16 <= _file.size()) {
++                const u8* pixels = _file.data() + signs[sign * 2];
++                for (int p = 0; p < width(sign) * 16; ++p)
++                    if (pixels[p])
++                        put(x0 + p % width(sign), NAME_Y + p / width(sign), QUIET);
++            }
++            x0 += width(sign);
++        }
 +    }
++
++    // The name of the place, centered above the map; long ones make way for the clock
++    write(_mapId, std::max(3, std::min((int(WIDTH) - nameWidth(_mapId)) / 2, clockX - 6 - nameWidth(_mapId))), NAME_Y);
 +
 +    // The wild Pokémon: first the ones on land, then, after a gap, the ones in the water
 +    if (const int count = _wild.size()) {
@@ -657,6 +723,37 @@ index 0000000..0eac695
 +    for (unsigned y = 0; y < MAP_SHOWN; ++y)
 +        memcpy(dst + (BAND + y) * stride + left, &_image[(SKIP + y) * MAP_WIDTH + scroll], shown * 4);
 +
++    // The place under the mouse
++    int pointed = -1;
++    if (mouseX >= left && mouseX < left + shown && mouseY >= int(BAND) && mouseY < int(HEIGHT)) {
++        const u8* places = _file.data() + h.PlacesAt;
++        const unsigned cx = (mouseX - left + scroll) / CELL, cy = (mouseY - BAND + SKIP) / CELL;
++        for (u32 i = 0; i < h.PlaceCount && pointed < 0; ++i) {
++            const u8* p = places + i * 16;
++            const u32 mapId = p[0] | p[1] << 8;
++            if (mapId < h.MapCount && cx >= p[2] && cy >= p[3] && cx < p[2] + (p[4] & 15u) && cy < p[3] + (p[4] >> 4u))
++                pointed = mapId;
++        }
++        const auto* atlas = reinterpret_cast<const u32*>(_file.data() + h.AtlasAt);
++        const u32 clear = atlas[ATLAS * ATLAS - 1];
++        for (u32 i = 0; i < h.PlaceCount && pointed >= 0; ++i) {
++            const u8* p = places + i * 16;
++            if ((p[0] | p[1] << 8) != pointed)
++                continue;
++            // The piece the game uses to highlight the place gives its shape
++            const int inset = p[14] * p[15] >= 9 ? 1 : 0;
++            for (unsigned k = 0; k < p[14] * p[15] * CELL * CELL; ++k) {
++                const unsigned u = k % (p[14] * CELL), v = k / (p[14] * CELL);
++                const unsigned ax = p[12] * CELL + u, ay = p[13] * CELL + v;
++                const int x = (p[2] - inset) * int(CELL) + int(u) - scroll, y = (p[3] - inset) * int(CELL) + int(v) - int(SKIP);
++                if (ax >= ATLAS || ay >= ATLAS || atlas[ay * ATLAS + ax] == clear || x < 0 || x >= shown || y < 0 || y >= int(MAP_SHOWN))
++                    continue;
++                u32& pixel = dst[(BAND + y) * stride + left + x];
++                pixel = 0xFF000000 | ((pixel & 0xFCFCFC) >> 2) + 0xBFA814; // a quarter of what was there, the rest yellow
++            }
++        }
++    }
++
 +    // The player: an arrow that points where they're looking (up, down, left, right)
 +    const bool blink = _frame / 24 % 2;
 +    for (int v = -9; v <= 9; ++v) {
@@ -675,6 +772,16 @@ index 0000000..0eac695
 +            else if (inside(2))
 +                put(x, y, DARK);
 +        }
++    }
++
++    // The name goes last, over everything, close to the mouse but never under it
++    if (const int width = pointed >= 0 ? nameWidth(pointed) : 0; width > 0) {
++        const int x0 = std::clamp(mouseX - width / 2 - 5, 0, int(WIDTH) - width - 10);
++        const int y0 = mouseY - 26 >= int(BAND) - 6 ? mouseY - 26 : mouseY + 14;
++        for (int y = 0; y < 20; ++y)
++            for (int x = 0; x < width + 10; ++x)
++                put(x0 + x, y0 + y, y == 0 || x == 0 || y == 19 || x == width + 9 ? WHITE : BACKGROUND);
++        write(pointed, x0 + 5, y0 + 2);
 +    }
 +}
 +
@@ -737,10 +844,10 @@ index 0000000..0eac695
 +}
 diff --git a/src/libretro/render/gamemap.hpp b/src/libretro/render/gamemap.hpp
 new file mode 100644
-index 0000000..14fc628
+index 0000000..283aad6
 --- /dev/null
 +++ b/src/libretro/render/gamemap.hpp
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,51 @@
 +// A game's own map, always on screen. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#pragma once
@@ -764,7 +871,8 @@ index 0000000..14fc628
 +        static constexpr unsigned HEIGHT = 192;
 +
 +        /// Draws WIDTH x HEIGHT pixels. Does nothing if this game has no map.
-+        void Draw(const melonDS::NDS& nds, uint32_t* dst, size_t stride) noexcept;
++        /// The place under the mouse (mouseX, mouseY, from this area's corner) lights up and shows its name.
++        void Draw(const melonDS::NDS& nds, uint32_t* dst, size_t stride, int mouseX, int mouseY) noexcept;
 +
 +        /// In the Voltorb Flip minigame, makes the cards worth flipping (x2 and x3) shine.
 +        /// Returns the bottom screen to show: a brighter copy, or the original if there's nothing to do.
@@ -792,10 +900,10 @@ index 0000000..14fc628
 +    };
 +}
 diff --git a/src/libretro/render/software.cpp b/src/libretro/render/software.cpp
-index 0884b70..cb9a8d1 100644
+index 0884b70..b13a27b 100644
 --- a/src/libretro/render/software.cpp
 +++ b/src/libretro/render/software.cpp
-@@ -82,13 +82,18 @@ void MelonDsDs::SoftwareRenderState::Render(
+@@ -82,13 +82,24 @@ void MelonDsDs::SoftwareRenderState::Render(
      retro_assert(bottomBuffer != nullptr);
  
      const auto* topScreenBuffer = static_cast<const uint32_t*>(topBuffer);
@@ -809,7 +917,13 @@ index 0884b70..cb9a8d1 100644
  
 +    if (screenLayout.HybridRatio() >= 2 &&
 +        (screenLayout.Layout() == ScreenLayout::LargescreenTop || screenLayout.Layout() == ScreenLayout::LargescreenBottom)) {
-+        gameMap.Draw(nds, &buffer[uvec2(NDS_SCREEN_WIDTH * screenLayout.HybridRatio(), 0)], buffer.Width());
++        const int left = NDS_SCREEN_WIDTH * screenLayout.HybridRatio();
++        const auto mouse = inputState.PointerRawPosition();
++        gameMap.Draw(
++            nds, &buffer[uvec2(left, 0)], buffer.Width(),
++            (mouse.x + 0x7fff) * int(buffer.Width()) / 0xffff - left,
++            (mouse.y + 0x7fff) * int(buffer.Height()) / 0xffff
++        );
 +    }
 +
      if (!nds.IsLidClosed() && inputState.CursorVisible()) {
