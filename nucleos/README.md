@@ -25,6 +25,11 @@ saves feitos durante a aceleração guardam o relógio normal.
 O mapa existe para o Pokémon HeartGold. O Fliperama tira o desenho, os nomes e as cidades da ROM do
 próprio usuário (`mapa.go`). O núcleo só lê a memória do console, para marcar onde o jogador está e
 mostrar quais Pokémon podem aparecer no mato, na caverna ou na água em volta dele.
+Com o mapa do Pokégear aberto, pelo celular ou por Voar, a tela grande mostra o mundo visto de cima
+(`render/worldmap.cpp`) e um guia do lugar escolhido: o que há nele, o que as lojas vendem e quais
+Pokémon aparecem, com a chance e o horário. O Fliperama desenha tudo a partir dos modelos em 3D da ROM do
+usuário (`cenario.go`, `mundo.go` e `guia.go`), uma vez só. X ou um clique no mapa amplia; R, L ou um
+clique no guia muda a página.
 Ao passar o mouse sobre o mapa, o lugar apontado se acende e mostra o nome. No canto, o dia e a hora do jogo.
 No minigame Vira-Voltorb, as cartas 2 e 3 ainda viradas para baixo brilham em dourado.
 

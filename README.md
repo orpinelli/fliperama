@@ -76,6 +76,7 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o F
 | `emuladores.go`, `teclas.go` | instalam e configuram os emuladores |
 | `painel.go`, `web/painel.js` | desenham as teclas e os botões ao lado do jogo |
 | `saves.go`, `aviso.go` | lista de saves, carregamento e aviso de jogo salvo |
+| `mapa.go`, `mundo.go`, `cenario.go`, `guia.go` | mapas e guia do Pokémon HeartGold, tirados da ROM do usuário |
 | `sair.go` | dois jogos abertos, pausa e confirmação ao fechar |
 | `capas.go` | busca as capas |
 | `sistemas.json` | lista de videogames e emuladores |

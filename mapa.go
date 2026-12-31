@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"unicode/utf8"
 )
 
 // O mapa do Pokémon HeartGold fica sempre visível acima da tela de baixo, com os Pokémon que podem
@@ -37,6 +39,7 @@ type romDS struct {
 	tamanho int64
 	arm9    uint32 // programa principal
 	tamArm9 uint32
+	fechar  func() error
 }
 
 func (r *romDS) ler(pos, n uint32) ([]byte, error) {
@@ -139,6 +142,45 @@ func expandir(b []byte) ([]byte, error) {
 	return o, nil
 }
 
+// abrirROM lê as tabelas da ROM. Devolve nil se não for a do HeartGold.
+func abrirROM(caminho string) (*romDS, error) {
+	f, err := os.Open(caminho)
+	if err != nil {
+		return nil, err
+	}
+	i, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	r := &romDS{f: f, tamanho: i.Size(), fechar: f.Close}
+	cab, err := r.ler(0, 0x200)
+	if err != nil || string(cab[12:16]) != "IPKE" { // HeartGold, base americana (a da tradução)
+		f.Close()
+		return nil, nil
+	}
+	r.arm9, r.tamArm9 = le32(cab, 0x20), le32(cab, 0x2C)
+	for _, x := range []struct {
+		d *[]byte
+		p int
+	}{{&r.nomes, 0x40}, {&r.fat, 0x48}, {&r.tabela, 0x50}} {
+		if *x.d, err = r.ler(le32(cab, x.p), le32(cab, x.p+4)); err != nil {
+			f.Close()
+			return nil, err
+		}
+	}
+	return r, nil
+}
+
+// programa devolve o programa principal, já sem compactação.
+func (r *romDS) programa() ([]byte, error) {
+	b, err := r.ler(r.arm9, r.tamArm9)
+	if err != nil {
+		return nil, err
+	}
+	return expandir(b)
+}
+
 // mapaDaROM monta o arquivo do mapa. Devolve nil se o jogo não for um que ele conhece.
 func mapaDaROM(caminho string) (saida []byte, err error) {
 	defer func() { // uma ROM alterada pode ter qualquer coisa no lugar das tabelas
@@ -146,30 +188,11 @@ func mapaDaROM(caminho string) (saida []byte, err error) {
 			saida, err = nil, fmt.Errorf("ROM fora do esperado: %v", e)
 		}
 	}()
-	f, err := os.Open(caminho)
-	if err != nil {
+	r, err := abrirROM(caminho)
+	if r == nil || err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	i, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	r := &romDS{f: f, tamanho: i.Size()}
-	cab, err := r.ler(0, 0x200)
-	if err != nil || string(cab[12:16]) != "IPKE" { // HeartGold, base americana (a da tradução)
-		return nil, nil
-	}
-	r.arm9, r.tamArm9 = le32(cab, 0x20), le32(cab, 0x2C)
-	if r.nomes, err = r.ler(le32(cab, 0x40), le32(cab, 0x44)); err != nil {
-		return nil, err
-	}
-	if r.fat, err = r.ler(le32(cab, 0x48), le32(cab, 0x4C)); err != nil {
-		return nil, err
-	}
-	if r.tabela, err = r.ler(le32(cab, 0x50), le32(cab, 0x54)); err != nil {
-		return nil, err
-	}
+	defer r.fechar()
 
 	// desenho do mapa: ladrilhos, posições e cores
 	pacote, err := r.achar("a", "1", "4", "4")
@@ -202,22 +225,9 @@ func mapaDaROM(caminho string) (saida []byte, err error) {
 		}
 	}
 
-	// cidades e lugares: tabelas do programa do Pokégear
-	const sobreposicao, cidades, nCidades, lugares, nLugares = 101, 0x021F79B4, 27, 0x021F7372, 100
-	linha := r.tabela[sobreposicao*32:]
-	prog, err := r.arquivo(int(le32(linha, 24)))
+	tabCidades, tabLugares, err := r.lugares()
 	if err != nil {
 		return nil, err
-	}
-	if linha[31]&1 != 0 {
-		if prog, err = expandir(prog); err != nil {
-			return nil, err
-		}
-	}
-	base := int(le32(linha, 4))
-	tabCidades, tabLugares := prog[cidades-base:][:nCidades*14], prog[lugares-base:][:nLugares*16]
-	if le16(tabCidades, 14*11) != 60 { // a 12ª cidade é New Bark
-		return nil, errors.New("tabela de cidades fora do lugar")
 	}
 
 	nomes, letras, relogio, desRelogio, err := nomesDosLugares(r)
@@ -243,7 +253,7 @@ func mapaDaROM(caminho string) (saida []byte, err error) {
 	}
 	var s bytes.Buffer
 	s.WriteString("FLMAPA05IPKE")
-	for _, v := range []uint32{0x021D4158, 0x021D2228, 0x020F6BE0, 540, atlas, pc, nCidades, pl, nLugares, pn, 0x020FCA74, 0x021D1068, pic, pi, uint32(len(icones) / 1024), 0x021E8361, pr} {
+	for _, v := range []uint32{0x021D4158, 0x021D2228, tabelaMapas, nMapas, atlas, pc, nCidades, pl, nLugares, pn, 0x020FCA74, 0x021D1068, pic, pi, uint32(len(icones) / 1024), 0x021E8361, pr} {
 		binary.Write(&s, binary.LittleEndian, v)
 	}
 	for _, x := range [][]byte{img, tabCidades, tabLugares, append(nomes, letras...), coresIcones, icones, append(relogio, desRelogio...)} {
@@ -253,6 +263,33 @@ func mapaDaROM(caminho string) (saida []byte, err error) {
 		}
 	}
 	return s.Bytes(), nil
+}
+
+const (
+	nCidades, nLugares, nMapas             = 27, 100, 540
+	inicioProg, tabelaMapas                = 0x02000000, 0x020F6BE0
+	textosLugares, textosItens, textosPkmn = 279, 222, 237
+)
+
+// lugares lê as tabelas de cidades (14 bytes cada) e de lugares (16) do programa do Pokégear.
+func (r *romDS) lugares() (tabCidades, tabLugares []byte, err error) {
+	const sobreposicao, cidades, lugares = 101, 0x021F79B4, 0x021F7372
+	linha := r.tabela[sobreposicao*32:]
+	prog, err := r.arquivo(int(le32(linha, 24)))
+	if err != nil {
+		return nil, nil, err
+	}
+	if linha[31]&1 != 0 {
+		if prog, err = expandir(prog); err != nil {
+			return nil, nil, err
+		}
+	}
+	base := int(le32(linha, 4))
+	tabCidades, tabLugares = prog[cidades-base:][:nCidades*14], prog[lugares-base:][:nLugares*16]
+	if le16(tabCidades, 14*11) != 60 { // a 12ª cidade é New Bark
+		return nil, nil, errors.New("tabela de cidades fora do lugar")
+	}
+	return tabCidades, tabLugares, nil
 }
 
 // iconesDosPokemon separa as figuras de 32x32 que o jogo usa no depósito, um byte por ponto e
@@ -295,15 +332,12 @@ func iconesDosPokemon(r *romDS) (icones, cores []byte, err error) {
 
 // paletasDosIcones diz qual conjunto de cores cada Pokémon usa; fica no programa principal.
 func (r *romDS) paletasDosIcones() ([]byte, error) {
-	const inicio, tabela, n = 0x02000000, 0x020FFC10, 0x220
-	prog, err := r.ler(r.arm9, r.tamArm9)
-	if err == nil {
-		prog, err = expandir(prog)
-	}
+	const tabela, n = 0x020FFC10, 0x220
+	prog, err := r.programa()
 	if err != nil {
 		return nil, err
 	}
-	t := prog[tabela-inicio:][:n]
+	t := prog[tabela-inicioProg:][:n]
 	if !bytes.Equal(t[:10], []byte{0, 1, 1, 1, 0, 0, 0, 0, 2, 2}) {
 		return nil, errors.New("tabela de cores fora do lugar")
 	}
@@ -316,98 +350,133 @@ func cor15(c uint16) uint32 {
 	return 0xFF000000 | v(0)<<16 | v(5)<<8 | v(10)
 }
 
-// nomesDosLugares desenha cada nome com a fonte do jogo, um byte por ponto e 16 linhas; e também o
-// que o relógio usa: os dez algarismos, os dois-pontos e os dias da semana, a partir de domingo.
-func nomesDosLugares(r *romDS) (tabela, letras, relogio, desRelogio []byte, err error) {
-	textos, err := r.achar("a", "0", "2", "7")
-	if err == nil {
-		textos, err = narc(textos, 279)
-	}
-	if err != nil {
-		return nil, nil, nil, nil, err
-	}
+// letreiro escreve com a fonte do jogo e lê os textos dele.
+type letreiro struct {
+	fonte         []byte
+	larguras, qtd int
+	textos        []byte // pacote
+}
+
+func novoLetreiro(r *romDS) (*letreiro, error) {
+	l := &letreiro{}
 	fonte, err := r.achar("a", "0", "1", "6")
 	if err == nil {
-		fonte, err = narc(fonte, 0)
+		l.fonte, err = narc(fonte, 0)
+	}
+	if err == nil {
+		l.textos, err = r.achar("a", "0", "2", "7")
 	}
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, err
 	}
-	larguras, qtd := int(le32(fonte, 4)), int(le32(fonte, 8))
-	desenhar := func(g []int, larg int) []byte {
-		des := make([]byte, larg*16)
-		px := 0
-		for _, c := range g {
-			w := int(fonte[larguras+c])
-			for y := 0; y < 16; y++ {
-				for x := 0; x < w && x < 16; x++ {
-					// quatro ladrilhos de 8x8, dois bits por ponto; a sombra (2) fica de fora
-					o := 16 + c*64 + (y/8*2+x/8)*16 + y%8*2
-					if le16(fonte, o)>>(14-2*(x%8))&3 == 1 {
-						des[y*larg+px+x] = 1
-					}
+	l.larguras, l.qtd = int(le32(l.fonte, 4)), int(le32(l.fonte, 8))
+	return l, nil
+}
+
+func (l *letreiro) largura(g []int) (n int) {
+	for _, c := range g {
+		n += int(l.fonte[l.larguras+c])
+	}
+	return
+}
+
+// desenhar devolve 16 linhas, um byte por ponto.
+func (l *letreiro) desenhar(g []int) []byte {
+	larg := l.largura(g)
+	des := make([]byte, larg*16)
+	px := 0
+	for _, c := range g {
+		w := int(l.fonte[l.larguras+c])
+		for y := 0; y < 16; y++ {
+			for x := 0; x < w && x < 16; x++ {
+				// quatro ladrilhos de 8x8, dois bits por ponto; a sombra (2) fica de fora
+				o := 16 + c*64 + (y/8*2+x/8)*16 + y%8*2
+				if le16(l.fonte, o)>>(14-2*(x%8))&3 == 1 {
+					des[y*larg+px+x] = 1
 				}
 			}
-			px += w
 		}
-		return des
+		px += w
 	}
-	tabela = make([]byte, 256*8)
+	return des
+}
+
+// lista lê todos os textos de um grupo, como números de letras da fonte.
+func (l *letreiro) lista(grupo int) ([][]int, error) {
+	textos, err := narc(l.textos, grupo)
+	if err != nil {
+		return nil, err
+	}
 	n, chave := int(le16(textos, 0)), uint32(le16(textos, 2))
-	for t := 0; t < n && t < 256; t++ {
+	saida := make([][]int, n)
+	for t := range saida {
 		k := chave * 0x2FD * uint32(t+1) & 0xFFFF
 		k |= k << 16
 		ini, tam := le32(textos, 4+t*8)^k, le32(textos, 8+t*8)^k
 		x := uint16(0x91BD3 * uint32(t+1))
-		var g []int
-		larg := 0
 		for j := 0; j < int(tam); j++ {
 			c := le16(textos, int(ini)+j*2) ^ x
 			x += 0x493D
 			if c == 0xFFFF {
 				break
 			}
-			if c == 0 || int(c) > qtd {
-				continue
+			if c > 0 && int(c) <= l.qtd {
+				saida[t] = append(saida[t], int(c)-1)
 			}
-			g = append(g, int(c)-1)
-			larg += int(fonte[larguras+int(c)-1])
 		}
-		if larg > 240 {
-			continue
-		}
-		des := desenhar(g, larg)
-		binary.LittleEndian.PutUint32(tabela[t*8:], uint32(len(letras)))
-		binary.LittleEndian.PutUint32(tabela[t*8+4:], uint32(larg))
-		letras = append(letras, des...)
 	}
-	const zero, maiuscula, minuscula, doisPontos, aAgudo = 0x121, 0x12B, 0x145, 0x1C4, 0x180
-	codigo := func(c rune) int {
+	return saida, nil
+}
+
+// letras converte um texto nosso para a fonte do jogo.
+func (l *letreiro) letras(t string) (g []int) {
+	const sinais = "ªº\x00\x00\x00$¡¿!?,.…·/‘’“”„«»()♂♀+-*#=&~:;♠♣♥♦★◎○□△◇@♪%"
+	for _, c := range t {
+		n := 0x1DE // espaço
 		switch {
 		case c >= '0' && c <= '9':
-			return zero + int(c-'0')
+			n = 0x121 + int(c-'0')
 		case c >= 'A' && c <= 'Z':
-			return maiuscula + int(c-'A')
-		case c == 'á':
-			return aAgudo
-		case c == ' ':
-			return 0x1DE
-		case c == ':':
-			return doisPontos
+			n = 0x12B + int(c-'A')
+		case c >= 'a' && c <= 'z':
+			n = 0x145 + int(c-'a')
+		case c >= 0xC0 && c <= 0xFF:
+			n = 0x15F + int(c-0xC0)
+		case strings.ContainsRune(sinais, c):
+			n = 0x1A3 + utf8.RuneCountInString(sinais[:strings.IndexRune(sinais, c)])
 		}
-		return minuscula + int(c-'a')
+		g = append(g, n-1)
+	}
+	return
+}
+
+// nomesDosLugares desenha cada nome, e também o que o relógio usa: os dez algarismos, os
+// dois-pontos e os dias da semana, a partir de domingo.
+func nomesDosLugares(r *romDS) (tabela, letras, relogio, desRelogio []byte, err error) {
+	l, err := novoLetreiro(r)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	nomes, err := l.lista(textosLugares)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	tabela = make([]byte, 256*8)
+	for t, g := range nomes {
+		larg := l.largura(g)
+		if t > 255 || larg > 240 {
+			continue
+		}
+		binary.LittleEndian.PutUint32(tabela[t*8:], uint32(len(letras)))
+		binary.LittleEndian.PutUint32(tabela[t*8+4:], uint32(larg))
+		letras = append(letras, l.desenhar(g)...)
 	}
 	sinais := []string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", ":", "Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Bot ligado", "Bot desligado"}
 	for _, t := range sinais {
-		var g []int
-		larg := 0
-		for _, c := range t {
-			g = append(g, codigo(c)-1)
-			larg += int(fonte[larguras+codigo(c)-1])
-		}
+		g := l.letras(t)
 		relogio = binary.LittleEndian.AppendUint32(relogio, uint32(len(desRelogio)))
-		relogio = binary.LittleEndian.AppendUint32(relogio, uint32(larg))
-		desRelogio = append(desRelogio, desenhar(g, larg)...)
+		relogio = binary.LittleEndian.AppendUint32(relogio, uint32(l.largura(g)))
+		desRelogio = append(desRelogio, l.desenhar(g)...)
 	}
 	return tabela, letras, relogio, desRelogio, nil
 }

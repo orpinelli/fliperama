@@ -31,6 +31,9 @@ func TestMapaIgnoraOutrosJogos(t *testing.T) {
 	if b, err := mapaDaROM(p); b != nil || err == nil {
 		t.Fatal("aceitou uma ROM quebrada")
 	}
+	if b, err := mundoDaROM(p, nil); b != nil || err == nil {
+		t.Fatal("o mapa grande aceitou uma ROM quebrada")
+	}
 	a := &App{base: t.TempDir()}
 	velho := filepath.Join(a.base, "bios", arquivoMapa)
 	os.MkdirAll(filepath.Dir(velho), 0o755)

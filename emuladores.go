@@ -368,6 +368,7 @@ func (a *App) comando(s Sistema, j Jogo, vaga int) (*exec.Cmd, error) {
 		if s.ID == "nds" {
 			nuc = a.nucleoDS(dir, nuc)
 			a.prepararMapa(jogo)
+			go a.prepararMundo(jogo)
 		}
 		if s.Nucleo == "dolphin" {
 			if _, err := os.Stat(a.sysDolphin()); err != nil {
