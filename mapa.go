@@ -12,7 +12,7 @@ import (
 
 // O mapa do Pokémon HeartGold fica sempre visível acima da tela de baixo, com os Pokémon que podem
 // aparecer em volta do jogador. O desenho, os nomes, as cidades e os ícones saem da ROM do próprio usuário, na hora de abrir o jogo; o núcleo de DS lê este
-// arquivo e marca a posição do jogador (render/gamemap.cpp, em nucleos/melonds-ds.patch).
+// arquivo, marca a posição do jogador e destaca as cartas 2 e 3 do Vira-Voltorb (render/gamemap.cpp, em nucleos/melonds-ds.patch).
 
 const arquivoMapa = "fliperama-mapa.bin"
 
@@ -230,7 +230,7 @@ func mapaDaROM(caminho string) (saida []byte, err error) {
 		return nil, err
 	}
 
-	const tamCab = 72
+	const tamCab = 76
 	pos := uint32(tamCab)
 	secao := func(n int) uint32 { x := pos; pos += uint32(n+3) &^ 3; return x }
 	atlas, pc, pl, pn := secao(len(img)), secao(len(tabCidades)), secao(len(tabLugares)), secao(len(nomes)+len(letras))
@@ -239,8 +239,8 @@ func mapaDaROM(caminho string) (saida []byte, err error) {
 		binary.LittleEndian.PutUint32(nomes[k*8:], le32(nomes, k*8)+pn+uint32(len(nomes)))
 	}
 	var s bytes.Buffer
-	s.WriteString("FLMAPA02IPKE")
-	for _, v := range []uint32{0x021D4158, 0x021D2228, 0x020F6BE0, 540, atlas, pc, nCidades, pl, nLugares, pn, 0x020FCA74, 0x021D1068, pic, pi, uint32(len(icones) / 1024)} {
+	s.WriteString("FLMAPA03IPKE")
+	for _, v := range []uint32{0x021D4158, 0x021D2228, 0x020F6BE0, 540, atlas, pc, nCidades, pl, nLugares, pn, 0x020FCA74, 0x021D1068, pic, pi, uint32(len(icones) / 1024), 0x021E8361} {
 		binary.Write(&s, binary.LittleEndian, v)
 	}
 	for _, x := range [][]byte{img, tabCidades, tabLugares, append(nomes, letras...), coresIcones, icones} {

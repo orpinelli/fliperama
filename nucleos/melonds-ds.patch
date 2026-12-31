@@ -285,10 +285,10 @@ index 0000000..f1c3aab
 +}
 diff --git a/src/libretro/render/gamemap.cpp b/src/libretro/render/gamemap.cpp
 new file mode 100644
-index 0000000..157b24a
+index 0000000..0eac695
 --- /dev/null
 +++ b/src/libretro/render/gamemap.cpp
-@@ -0,0 +1,387 @@
+@@ -0,0 +1,446 @@
 +// A game's own map, always on screen. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "gamemap.hpp"
@@ -305,7 +305,7 @@ index 0000000..157b24a
 +using namespace melonDS;
 +
 +namespace {
-+    // File: "FLMAPA02", game code, addresses, then the sections (offsets in the header)
++    // File: "FLMAPA03", game code, addresses, then the sections (offsets in the header)
 +    struct Header {
 +        char Magic[8];
 +        char Game[4];
@@ -324,8 +324,9 @@ index 0000000..157b24a
 +        u32 IconColorsAt; // 256 pixels, XRGB8888
 +        u32 IconsAt;      // 32x32, 1 byte per pixel, 0 is transparent; one for each species
 +        u32 IconCount;
++        u32 Flip; // the function that runs the Voltorb Flip minigame
 +    };
-+    static_assert(sizeof(Header) == 72);
++    static_assert(sizeof(Header) == 76);
 +
 +    constexpr unsigned ATLAS = 512, CELL = 8, MAP_CELLS_X = 47, MAP_CELLS_Y = 20;
 +    constexpr unsigned MAP_WIDTH = MAP_CELLS_X * CELL, MAP_HEIGHT = MAP_CELLS_Y * CELL;
@@ -390,7 +391,7 @@ index 0000000..157b24a
 +
 +    const auto& h = *reinterpret_cast<const Header*>(_file.data());
 +    const u64 total = _file.size();
-+    const bool good = memcmp(h.Magic, "FLMAPA02", 8) == 0
++    const bool good = memcmp(h.Magic, "FLMAPA03", 8) == 0
 +        && memcmp(h.Game, nds.GetNDSCart()->GetHeader().GameCode, 4) == 0
 +        && h.TownCount < 256 && h.PlaceCount < 1024 && !(h.AtlasAt & 3) && !(h.NamesAt & 3)
 +        && u64(h.AtlasAt) + ATLAS * ATLAS * 4 <= total && u64(h.TownsAt) + h.TownCount * 14 <= total
@@ -676,12 +677,70 @@ index 0000000..157b24a
 +        }
 +    }
 +}
++
++const uint32_t* MelonDsDs::GameMap::Shine(const NDS& nds, const uint32_t* bottomScreen) noexcept {
++    if (!_loaded)
++        Load(nds);
++    if (_file.empty())
++        return bottomScreen;
++
++    // Is the minigame running? The game keeps the function of the current application
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const u32 field = Read32(nds, h.Field);
++    const u32 processes = InRam(field, 0x100) ? Read32(nds, field) : 0;
++    const u32 app = InRam(processes, 16) ? Read32(nds, processes + 4) : 0;
++    if (!InRam(app, 0x28) || Read32(nds, app + 4) != h.Flip)
++        return bottomScreen;
++    const u32 data = Read32(nds, app + 0x1C);
++    const u32 board = InRam(data, 0x260) ? Read32(nds, data + 0x244) : 0;
++    if (!InRam(board, 0x180) || Read32(nds, board + 0x140) != 0) // The round is over
++        return bottomScreen;
++
++    constexpr u32 DARK_GREEN = 0x188261, LIGHT_GREEN = 0x28A269;
++    constexpr unsigned FACE = 22, FACES = FACE * FACE;
++    ++_shineFrame;
++    bool shining = false;
++    for (unsigned card = 0; card < 25; ++card) {
++        const u32 at = board + card * 12;
++        const u32 kind = Read32(nds, at);
++        if ((kind != 2 && kind != 3) || Read32(nds, at + 8) != 0)
++            continue;
++
++        // Only if the back of the card is really on the screen, and not a menu or a tutorial
++        const unsigned x0 = 9 + card % 5 * 32, y0 = 9 + card / 5 * 32;
++        const auto isBack = [&](u32 pixel) { return (pixel & 0xFFFFFF) == DARK_GREEN || (pixel & 0xFFFFFF) == LIGHT_GREEN; };
++        unsigned back = 0;
++        for (unsigned p = 0; p < FACES; ++p)
++            back += isBack(bottomScreen[(y0 + p / FACE) * WIDTH + x0 + p % FACE]);
++        if (back < FACES / 2)
++            continue;
++
++        if (!shining) {
++            _shining.assign(bottomScreen, bottomScreen + WIDTH * HEIGHT);
++            shining = true;
++        }
++        // Gold that breathes, crossed by a streak of light
++        const int phase = _shineFrame % 64, breath = phase < 32 ? phase : 63 - phase;
++        const int streak = int(_shineFrame % 90) - 10;
++        for (unsigned p = 0; p < FACES; ++p) {
++            const int x = p % FACE, y = p / FACE;
++            u32& pixel = _shining[(y0 + y) * WIDTH + x0 + x];
++            if (!isBack(pixel))
++                continue;
++            const int distance = std::abs(x + y - streak);
++            const int light = breath + ((pixel & 0xFFFFFF) == LIGHT_GREEN ? 26 : 0) + (distance < 5 ? (5 - distance) * 34 : 0);
++            const u32 r = std::min(222 + light, 255), g = std::min(150 + light * 3 / 2, 255), b = std::min(24 + light, 255);
++            pixel = 0xFF000000 | r << 16 | g << 8 | b;
++        }
++    }
++    return shining ? _shining.data() : bottomScreen;
++}
 diff --git a/src/libretro/render/gamemap.hpp b/src/libretro/render/gamemap.hpp
 new file mode 100644
-index 0000000..75cd908
+index 0000000..14fc628
 --- /dev/null
 +++ b/src/libretro/render/gamemap.hpp
-@@ -0,0 +1,44 @@
+@@ -0,0 +1,50 @@
 +// A game's own map, always on screen. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#pragma once
@@ -707,6 +766,10 @@ index 0000000..75cd908
 +        /// Draws WIDTH x HEIGHT pixels. Does nothing if this game has no map.
 +        void Draw(const melonDS::NDS& nds, uint32_t* dst, size_t stride) noexcept;
 +
++        /// In the Voltorb Flip minigame, makes the cards worth flipping (x2 and x3) shine.
++        /// Returns the bottom screen to show: a brighter copy, or the original if there's nothing to do.
++        const uint32_t* Shine(const melonDS::NDS& nds, const uint32_t* bottomScreen) noexcept;
++
 +    private:
 +        void Load(const melonDS::NDS& nds) noexcept;
 +        void Locate(const melonDS::NDS& nds) noexcept;
@@ -723,14 +786,24 @@ index 0000000..75cd908
 +        std::vector<uint16_t> _wild {}; ///< Species that can appear around the player
 +        uint32_t _wildMap = 0; ///< The area they're from
 +        size_t _onLand = 0; ///< How many of them, from the first, are on land
++        std::vector<uint32_t> _shining {};
++        unsigned _shineFrame = 0;
 +        unsigned _frame = 0;
 +    };
 +}
 diff --git a/src/libretro/render/software.cpp b/src/libretro/render/software.cpp
-index 0884b70..e1c13a0 100644
+index 0884b70..cb9a8d1 100644
 --- a/src/libretro/render/software.cpp
 +++ b/src/libretro/render/software.cpp
-@@ -89,6 +89,11 @@ void MelonDsDs::SoftwareRenderState::Render(
+@@ -82,13 +82,18 @@ void MelonDsDs::SoftwareRenderState::Render(
+     retro_assert(bottomBuffer != nullptr);
+ 
+     const auto* topScreenBuffer = static_cast<const uint32_t*>(topBuffer);
+-    const auto* bottomScreenBuffer = static_cast<const uint32_t*>(bottomBuffer);
++    const auto* bottomScreenBuffer = gameMap.Shine(nds, static_cast<const uint32_t*>(bottomBuffer));
+     CombineScreens(
+         span<const uint32_t, NDS_SCREEN_AREA<size_t>>(topScreenBuffer, NDS_SCREEN_AREA<size_t>),
+         span<const uint32_t, NDS_SCREEN_AREA<size_t>>(bottomScreenBuffer, NDS_SCREEN_AREA<size_t>),
          screenLayout
      );
  

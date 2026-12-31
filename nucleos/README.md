@@ -24,6 +24,7 @@ saves feitos durante a aceleração guardam o relógio normal.
 O mapa existe para o Pokémon HeartGold. O Fliperama tira o desenho, os nomes e as cidades da ROM do
 próprio usuário (`mapa.go`). O núcleo só lê a memória do console, para marcar onde o jogador está e
 mostrar quais Pokémon podem aparecer no mato, na caverna ou na água em volta dele.
+No minigame Vira-Voltorb, as cartas 2 e 3 ainda viradas para baixo brilham em dourado.
 
 ## Como compilar
 
