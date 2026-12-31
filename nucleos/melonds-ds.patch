@@ -285,10 +285,10 @@ index 0000000..f1c3aab
 +}
 diff --git a/src/libretro/render/gamemap.cpp b/src/libretro/render/gamemap.cpp
 new file mode 100644
-index 0000000..33523b2
+index 0000000..157b24a
 --- /dev/null
 +++ b/src/libretro/render/gamemap.cpp
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,387 @@
 +// A game's own map, always on screen. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "gamemap.hpp"
@@ -305,7 +305,7 @@ index 0000000..33523b2
 +using namespace melonDS;
 +
 +namespace {
-+    // File: "FLMAPA01", game code, addresses, then four sections (offsets in the header)
++    // File: "FLMAPA02", game code, addresses, then the sections (offsets in the header)
 +    struct Header {
 +        char Magic[8];
 +        char Game[4];
@@ -319,12 +319,20 @@ index 0000000..33523b2
 +        u32 PlacesAt;  // rows of 16 bytes
 +        u32 PlaceCount;
 +        u32 NamesAt;   // 256 x { offset, width }, then 16 rows of 1 byte per pixel each
++        u32 Behaviors; // what each kind of ground does (bit 0: water, bit 1: wild encounters)
++        u32 Clock;     // the game's copy of the time: hours, minutes, seconds
++        u32 IconColorsAt; // 256 pixels, XRGB8888
++        u32 IconsAt;      // 32x32, 1 byte per pixel, 0 is transparent; one for each species
++        u32 IconCount;
 +    };
-+    static_assert(sizeof(Header) == 52);
++    static_assert(sizeof(Header) == 72);
 +
 +    constexpr unsigned ATLAS = 512, CELL = 8, MAP_CELLS_X = 47, MAP_CELLS_Y = 20;
 +    constexpr unsigned MAP_WIDTH = MAP_CELLS_X * CELL, MAP_HEIGHT = MAP_CELLS_Y * CELL;
-+    constexpr unsigned BAND = MelonDsDs::GameMap::HEIGHT - MAP_HEIGHT;
++    // The map's first two rows and its last one are only scenery: they make way for the icons
++    constexpr unsigned SKIP = 2 * CELL, MAP_SHOWN = MAP_HEIGHT - 3 * CELL;
++    constexpr unsigned BAND = MelonDsDs::GameMap::HEIGHT - MAP_SHOWN;
++    constexpr unsigned ICON = 32, NAME_Y = 2, ICONS_Y = 20;
 +    constexpr u32 BACKGROUND = 0xFF17131F, WHITE = 0xFFF6F0E4, RED = 0xFFE0143C, DARK = 0xFF1A1020;
 +    // How many columns of the map the game shows: Johto, then Indigo Plateau, then all of Kanto
 +    constexpr unsigned COLUMNS[] = { 27, 30, MAP_CELLS_X };
@@ -382,11 +390,13 @@ index 0000000..33523b2
 +
 +    const auto& h = *reinterpret_cast<const Header*>(_file.data());
 +    const u64 total = _file.size();
-+    const bool good = memcmp(h.Magic, "FLMAPA01", 8) == 0
++    const bool good = memcmp(h.Magic, "FLMAPA02", 8) == 0
 +        && memcmp(h.Game, nds.GetNDSCart()->GetHeader().GameCode, 4) == 0
 +        && h.TownCount < 256 && h.PlaceCount < 1024 && !(h.AtlasAt & 3) && !(h.NamesAt & 3)
 +        && u64(h.AtlasAt) + ATLAS * ATLAS * 4 <= total && u64(h.TownsAt) + h.TownCount * 14 <= total
-+        && u64(h.PlacesAt) + h.PlaceCount * 16 <= total && u64(h.NamesAt) + 256 * 8 <= total;
++        && u64(h.PlacesAt) + h.PlaceCount * 16 <= total && u64(h.NamesAt) + 256 * 8 <= total
++        && !(h.IconColorsAt & 3) && u64(h.IconColorsAt) + 256 * 4 <= total
++        && h.IconCount < 4096 && u64(h.IconsAt) + h.IconCount * ICON * ICON <= total;
 +    if (!good)
 +        _file.clear();
 +}
@@ -439,6 +449,92 @@ index 0000000..33523b2
 +    _y = y;
 +    _facing = facing & 3;
 +    _known = true;
++}
++
++/// Which wild Pokémon can appear on the ground the player sees around them, right now?
++/// The game keeps the current area's encounters and the ground of its surroundings in memory.
++/// During a battle or a menu the ground is gone, so the last answer stays; if there's none for
++/// this area (e.g. a state loaded in mid-battle), lists what lives on land.
++void MelonDsDs::GameMap::Look(const NDS& nds) noexcept {
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const u32 field = Read32(nds, h.Field);
++    if (!InRam(field, 0x100))
++        return;
++    const u32 events = Read32(nds, field + 0x14), loader = Read32(nds, field + 0x2C);
++    const u32 player = Read32(nds, field + 0x40);
++    const u32 object = InRam(player, 0x40) ? Read32(nds, player + 0x30) : 0;
++    if (!InRam(events, 0xA00))
++        return;
++    const bool ground = InRam(loader, 0xD0) && InRam(object, 0x100) && Read32(nds, object + 8) == 0xFF;
++
++    // The ground comes in up to four loaded blocks of 32x32 steps
++    const int px = Read32(nds, object + 0x64), pz = Read32(nds, object + 0x6C);
++    const u32 width = Read32(nds, loader + 0xC4);
++    const bool sane = ground && width > 0 && width <= 64 && px >= 0 && pz >= 0 && px < 4096 && pz < 4096;
++    bool land = false, water = false, any = false;
++    for (int z = std::max(pz - 6, 0); sane && z <= pz + 5; ++z) {
++        for (int x = std::max(px - 7, 0); x <= px + 7; ++x) {
++            for (u32 slot = 0; slot < 4 && u32(x) / 32 < width; ++slot) {
++                const u32 block = Read32(nds, loader + 0x90 + slot * 4);
++                if (!InRam(block, 0x864) || Read32(nds, block + 0x860) != x / 32 + z / 32 * width)
++                    continue;
++                const u8 kind = Read8(nds, block + ((z & 31) * 32 + (x & 31)) * 2);
++                const u8 behavior = Read8(nds, h.Behaviors + kind);
++                any = true;
++                water |= behavior & 1;
++                land |= (behavior & 3) == 2;
++                break;
++            }
++        }
++    }
++    if (!any) {
++        if (_wildMap == _mapId)
++            return;
++        land = true;
++    }
++    _wildMap = _mapId;
++
++    const u32 table = events + 0x920;
++    std::vector<u16> wild;
++    const auto add = [&](u32 address) {
++        const u16 species = Read32(nds, address & ~3u) >> (address & 2) * 8;
++        if (species > 0 && species < h.IconCount && std::find(wild.begin(), wild.end(), species) == wild.end())
++            wild.push_back(species);
++    };
++    const u32 hour = Read32(nds, h.Clock);
++    const bool night = hour < 4 || hour >= 20;
++    if (land && Read8(nds, table) > 0) {
++        const u32 period = night ? 2 : hour < 10 ? 0 : 1; // the game's own hours
++        for (u32 i = 0; i < 12; ++i)
++            add(table + 0x14 + period * 24 + i * 2);
++    }
++    const size_t onLand = wild.size();
++    if (water) {
++        // Only what the player already has the means to find: surfing (HM03) and each rod
++        const u32 bag = SaveBlock(nds, h, 3);
++        const auto has = [&](u32 pocket, u32 slots, u32 item) {
++            for (u32 i = 0; bag && i < slots; ++i) {
++                const u32 slot = Read32(nds, bag + (pocket + i) * 4);
++                if ((slot & 0xFFFF) == item && slot >> 16)
++                    return true;
++            }
++            return false;
++        };
++        const auto slots = [&](u32 rate, u32 offset, int nightSlot) {
++            for (int i = 0; Read8(nds, table + rate) > 0 && i < 5; ++i)
++                add(night && i == nightSlot ? table + 0xC0 : table + offset + i * 4 + 2);
++        };
++        if (has(165 + 50, 101, 422))
++            slots(1, 0x64, -1);
++        if (has(165, 50, 445))
++            slots(3, 0x80, -1);
++        if (has(165, 50, 446))
++            slots(4, 0x94, 3);
++        if (has(165, 50, 447))
++            slots(5, 0xA8, 1);
++    }
++    _wild = std::move(wild);
++    _onLand = onLand;
 +}
 +
 +/// The same choices the game makes when it opens its map: hides what the player hasn't
@@ -513,6 +609,8 @@ index 0000000..33523b2
 +        Locate(nds);
 +    if (!_known)
 +        return;
++    if (_frame % 16 == 0)
++        Look(nds);
 +    if (_frame % 32 == 0 || _image.empty())
 +        Compose(nds);
 +    ++_frame;
@@ -533,15 +631,30 @@ index 0000000..33523b2
 +        for (unsigned y = 0; y < 16; ++y)
 +            for (unsigned x = 0; x < name[1]; ++x)
 +                if (pixels[y * name[1] + x])
-+                    put((WIDTH - name[1]) / 2 + x, (BAND - 16) / 2 + y, WHITE);
++                    put((WIDTH - name[1]) / 2 + x, NAME_Y + y, WHITE);
 +    }
 +
-+    const int px = _x / 4, py = _y / 4 + 2 * CELL;
++    // The wild Pokémon: first the ones on land, then, after a gap, the ones in the water
++    if (const int count = _wild.size()) {
++        const auto* colors = reinterpret_cast<const u32*>(_file.data() + h.IconColorsAt);
++        const int gap = _onLand > 0 && _onLand < _wild.size() ? 8 : 0;
++        const int step = count > 1 ? std::min<int>(ICON, (WIDTH - ICON - gap) / (count - 1)) : 0;
++        const int start = (int(WIDTH) - (step * (count - 1) + int(ICON) + gap)) / 2;
++        for (int i = 0; i < count; ++i) {
++            const u8* icon = _file.data() + h.IconsAt + _wild[i] * ICON * ICON;
++            const int x0 = start + i * step + (size_t(i) >= _onLand ? gap : 0);
++            for (unsigned p = 0; p < ICON * ICON; ++p)
++                if (icon[p])
++                    put(x0 + p % ICON, ICONS_Y + p / ICON, colors[icon[p]]);
++        }
++    }
++
++    const int px = _x / 4, py = _y / 4 + 2 * CELL - int(SKIP);
 +    const int columns = COLUMNS[MapLevel(nds, h)] * CELL, shown = std::min<int>(columns, WIDTH);
 +    const int left = (int(WIDTH) - shown) / 2;
 +    const int scroll = std::clamp(px - shown / 2, 0, columns - shown);
-+    for (unsigned y = 0; y < MAP_HEIGHT; ++y)
-+        memcpy(dst + (BAND + y) * stride + left, &_image[y * MAP_WIDTH + scroll], shown * 4);
++    for (unsigned y = 0; y < MAP_SHOWN; ++y)
++        memcpy(dst + (BAND + y) * stride + left, &_image[(SKIP + y) * MAP_WIDTH + scroll], shown * 4);
 +
 +    // The player: an arrow that points where they're looking (up, down, left, right)
 +    const bool blink = _frame / 24 % 2;
@@ -565,10 +678,10 @@ index 0000000..33523b2
 +}
 diff --git a/src/libretro/render/gamemap.hpp b/src/libretro/render/gamemap.hpp
 new file mode 100644
-index 0000000..3539856
+index 0000000..75cd908
 --- /dev/null
 +++ b/src/libretro/render/gamemap.hpp
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,44 @@
 +// A game's own map, always on screen. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#pragma once
@@ -583,7 +696,7 @@ index 0000000..3539856
 +
 +namespace MelonDsDs {
 +    /// Fills the blank space above the small screen in the Largescreen layouts with the map
-+    /// of the running game and the player's position in it. The frontend prepares the map
++    /// of the running game, the player's position in it and the wild Pokémon around them. The frontend prepares the map
 +    /// from the user's ROM and leaves it in the system directory (see mapa.go in Fliperama).
 +    /// It only reads the console's memory, never changes it.
 +    class GameMap {
@@ -597,6 +710,7 @@ index 0000000..3539856
 +    private:
 +        void Load(const melonDS::NDS& nds) noexcept;
 +        void Locate(const melonDS::NDS& nds) noexcept;
++        void Look(const melonDS::NDS& nds) noexcept;
 +        void Compose(const melonDS::NDS& nds) noexcept;
 +
 +        std::vector<uint8_t> _file {};
@@ -606,6 +720,9 @@ index 0000000..3539856
 +        uint32_t _mapId = 0;
 +        uint32_t _x = 0, _y = 0; ///< In steps, on the world map
 +        uint32_t _facing = 0;
++        std::vector<uint16_t> _wild {}; ///< Species that can appear around the player
++        uint32_t _wildMap = 0; ///< The area they're from
++        size_t _onLand = 0; ///< How many of them, from the first, are on land
 +        unsigned _frame = 0;
 +    };
 +}

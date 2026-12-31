@@ -3,7 +3,7 @@
 `melondsds.gz` é o [melonDS DS](https://github.com/JesseTG/melonds-ds) 1.4.0, de Jesse Talavera,
 baseado no [melonDS](https://github.com/melonDS-emu/melonDS), com duas mudanças: ao acelerar o jogo,
 a música e os efeitos continuam na velocidade e no tom normais; e, na disposição de tela grande, a
-tela pequena fica embaixo, com o mapa do jogo acima dela.
+tela pequena fica embaixo, com o mapa do jogo e os Pokémon da região acima dela.
 
 O núcleo é licenciado pela **GPL-3.0**. O código correspondente é o das versões abaixo com os dois
 arquivos `.patch` desta pasta:
@@ -22,7 +22,8 @@ velocidade realmente alcançada. Jogos que controlam o som de outra forma não s
 saves feitos durante a aceleração guardam o relógio normal.
 
 O mapa existe para o Pokémon HeartGold. O Fliperama tira o desenho, os nomes e as cidades da ROM do
-próprio usuário (`mapa.go`), e o núcleo só lê a memória do console para marcar onde o jogador está.
+próprio usuário (`mapa.go`). O núcleo só lê a memória do console, para marcar onde o jogador está e
+mostrar quais Pokémon podem aparecer no mato, na caverna ou na água em volta dele.
 
 ## Como compilar
 

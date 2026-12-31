@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 )
 
-// O mapa do Pokémon HeartGold fica sempre visível acima da tela de baixo. O desenho, os nomes e
-// as cidades saem da ROM do próprio usuário, na hora de abrir o jogo; o núcleo de DS lê este
+// O mapa do Pokémon HeartGold fica sempre visível acima da tela de baixo, com os Pokémon que podem
+// aparecer em volta do jogador. O desenho, os nomes, as cidades e os ícones saem da ROM do próprio usuário, na hora de abrir o jogo; o núcleo de DS lê este
 // arquivo e marca a posição do jogador (render/gamemap.cpp, em nucleos/melonds-ds.patch).
 
 const arquivoMapa = "fliperama-mapa.bin"
@@ -35,6 +35,8 @@ type romDS struct {
 	tabela  []byte // sobreposições do ARM9
 	nomes   []byte
 	tamanho int64
+	arm9    uint32 // programa principal
+	tamArm9 uint32
 }
 
 func (r *romDS) ler(pos, n uint32) ([]byte, error) {
@@ -158,6 +160,7 @@ func mapaDaROM(caminho string) (saida []byte, err error) {
 	if err != nil || string(cab[12:16]) != "IPKE" { // HeartGold, base americana (a da tradução)
 		return nil, nil
 	}
+	r.arm9, r.tamArm9 = le32(cab, 0x20), le32(cab, 0x2C)
 	if r.nomes, err = r.ler(le32(cab, 0x40), le32(cab, 0x44)); err != nil {
 		return nil, err
 	}
@@ -194,10 +197,8 @@ func mapaDaROM(caminho string) (saida []byte, err error) {
 			if e&0x800 != 0 {
 				q ^= 56
 			}
-			cor := uint32(le16(cores, int(p[0][0x30+(e&1023)*64+q])*2))
-			v := func(s uint) uint32 { return (cor >> s & 31) * 255 / 31 }
 			x, y := c%64*8+k%8, c/64*8+k/8
-			binary.LittleEndian.PutUint32(img[(y*512+x)*4:], 0xFF000000|v(0)<<16|v(5)<<8|v(10))
+			binary.LittleEndian.PutUint32(img[(y*512+x)*4:], cor15(le16(cores, int(p[0][0x30+(e&1023)*64+q])*2)))
 		}
 	}
 
@@ -224,25 +225,92 @@ func mapaDaROM(caminho string) (saida []byte, err error) {
 		return nil, err
 	}
 
-	const tamCab = 52
+	icones, coresIcones, err := iconesDosPokemon(r)
+	if err != nil {
+		return nil, err
+	}
+
+	const tamCab = 72
 	pos := uint32(tamCab)
 	secao := func(n int) uint32 { x := pos; pos += uint32(n+3) &^ 3; return x }
 	atlas, pc, pl, pn := secao(len(img)), secao(len(tabCidades)), secao(len(tabLugares)), secao(len(nomes)+len(letras))
+	pic, pi := secao(len(coresIcones)), secao(len(icones))
 	for k := 0; k < 256; k++ {
 		binary.LittleEndian.PutUint32(nomes[k*8:], le32(nomes, k*8)+pn+uint32(len(nomes)))
 	}
 	var s bytes.Buffer
-	s.WriteString("FLMAPA01IPKE")
-	for _, v := range []uint32{0x021D4158, 0x021D2228, 0x020F6BE0, 540, atlas, pc, nCidades, pl, nLugares, pn} {
+	s.WriteString("FLMAPA02IPKE")
+	for _, v := range []uint32{0x021D4158, 0x021D2228, 0x020F6BE0, 540, atlas, pc, nCidades, pl, nLugares, pn, 0x020FCA74, 0x021D1068, pic, pi, uint32(len(icones) / 1024)} {
 		binary.Write(&s, binary.LittleEndian, v)
 	}
-	for _, x := range [][]byte{img, tabCidades, tabLugares, append(nomes, letras...)} {
+	for _, x := range [][]byte{img, tabCidades, tabLugares, append(nomes, letras...), coresIcones, icones} {
 		s.Write(x)
 		for s.Len()&3 != 0 {
 			s.WriteByte(0)
 		}
 	}
 	return s.Bytes(), nil
+}
+
+// iconesDosPokemon separa as figuras de 32x32 que o jogo usa no depósito, um byte por ponto e
+// zero onde é transparente, na ordem da Pokédex Nacional.
+func iconesDosPokemon(r *romDS) (icones, cores []byte, err error) {
+	pacote, err := r.achar("a", "0", "2", "0")
+	if err != nil {
+		return nil, nil, err
+	}
+	paleta, err := narc(pacote, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	tabela, err := r.paletasDosIcones()
+	if err != nil {
+		return nil, nil, err
+	}
+	cores = make([]byte, 256*4)
+	bruta := paleta[0x18+le32(paleta, 0x24):]
+	for k := 0; k < 256 && k*2+2 <= len(bruta); k++ {
+		binary.LittleEndian.PutUint32(cores[k*4:], cor15(le16(bruta, k*2)))
+	}
+	const especies = 494
+	icones = make([]byte, especies*32*32)
+	for e := 1; e < especies; e++ {
+		des, err := narc(pacote, e+7)
+		if err != nil {
+			return nil, nil, err
+		}
+		for p := 0; p < 32*32; p++ {
+			x, y := p%32, p/32
+			b := des[0x30+(y/8*4+x/8)*32+y%8*4+x%8/2] >> (x % 2 * 4) & 15
+			if b != 0 {
+				icones[e*1024+p] = tabela[e]&15<<4 | b
+			}
+		}
+	}
+	return icones, cores, nil
+}
+
+// paletasDosIcones diz qual conjunto de cores cada Pokémon usa; fica no programa principal.
+func (r *romDS) paletasDosIcones() ([]byte, error) {
+	const inicio, tabela, n = 0x02000000, 0x020FFC10, 0x220
+	prog, err := r.ler(r.arm9, r.tamArm9)
+	if err == nil {
+		prog, err = expandir(prog)
+	}
+	if err != nil {
+		return nil, err
+	}
+	t := prog[tabela-inicio:][:n]
+	if !bytes.Equal(t[:10], []byte{0, 1, 1, 1, 0, 0, 0, 0, 2, 2}) {
+		return nil, errors.New("tabela de cores fora do lugar")
+	}
+	return t, nil
+}
+
+// cor15 converte a cor do DS, com cinco bits por canal.
+func cor15(c uint16) uint32 {
+	v := func(s uint) uint32 { return (uint32(c) >> s & 31) * 255 / 31 }
+	return 0xFF000000 | v(0)<<16 | v(5)<<8 | v(10)
 }
 
 // nomesDosLugares desenha cada nome com a fonte do jogo, um byte por ponto e 16 linhas.
