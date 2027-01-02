@@ -30,7 +30,8 @@ Com o mapa do Pokégear aberto, pelo celular ou por Voar, a tela grande mostra o
 Pokémon aparecem, com a chance e o horário. O Fliperama desenha tudo a partir dos modelos em 3D da ROM do
 usuário (`cenario.go`, `mundo.go` e `guia.go`), uma vez só. X ou um clique no mapa muda entre três tamanhos, e
 arrastar com o mouse move o mapa; R, L ou um clique no guia muda a página. O personagem do jogador
-aparece no lugar em que está.
+aparece no lugar em que está. Os lendários soltos aparecem na rota em que estão ou, fora da vista,
+na borda do mapa, com uma seta na direção deles.
 Ao passar o mouse sobre o mapa, o lugar apontado se acende e mostra o nome. No canto, o dia e a hora do jogo.
 No minigame Vira-Voltorb, as cartas 2 e 3 ainda viradas para baixo brilham em dourado.
 

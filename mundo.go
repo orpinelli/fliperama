@@ -54,7 +54,7 @@ const (
 	passoMundo   = 16 // pontos por passo no maior tamanho, o do próprio jogo
 	tamanhos     = 3  // cada um com a metade do anterior
 	ladoLadrilho = 32
-	versaoMundo  = 2 // muda quando o desenho ou o guia mudarem
+	versaoMundo  = 3 // muda quando o desenho ou o guia mudarem
 )
 
 // mundoDaROM monta o arquivo. Devolve nil se o jogo não for o esperado ou se jaTem disser que não é
@@ -87,7 +87,7 @@ func mundoDaROM(caminho string, jaTem func(marca []byte) bool) (saida []byte, er
 	for _, b := range [][]byte{m.terreno, m.predios, g.l.textos, g.encontros, g.arvores, g.precos, prog[0xF0000:]} {
 		soma.Write(b)
 	}
-	marca := append([]byte("FLMUND02IPKE"), soma.Sum(nil)...)
+	marca := append([]byte("FLMUND03IPKE"), soma.Sum(nil)...)
 	if jaTem != nil && jaTem(marca) {
 		return nil, nil
 	}
@@ -115,6 +115,10 @@ func mundoDaROM(caminho string, jaTem func(marca []byte) bool) (saida []byte, er
 		return nil
 	}
 	if err = cena(0); err != nil {
+		return nil, err
+	}
+	pontos, nomesPontos, err := m.esconderijos(g)
+	if err != nil {
 		return nil, err
 	}
 	feito := map[int]bool{}
@@ -157,11 +161,21 @@ func mundoDaROM(caminho string, jaTem func(marca []byte) bool) (saida []byte, er
 	if err != nil {
 		return nil, err
 	}
-	const tamCab = 32 + 15*4
+	var soltos []byte // figuras dos lendários que andam pelo mapa
+	for _, e := range []int{243, 244, 380, 381} {
+		for _, c := range g.icones[e*1024:][:1024] {
+			cor := uint32(0)
+			if c != 0 {
+				cor = le32(paleta, int(c)*4) | 0xFF000000
+			}
+			soltos = binary.LittleEndian.AppendUint32(soltos, cor)
+		}
+	}
+	const tamCab = 32 + 19*4
 	pos := uint32(tamCab)
 	secao := func(n int) uint32 { x := pos; pos += uint32(n+3) &^ 3; return x }
-	partes := [][]byte{paleta, lugares.Bytes(), paginas.Bytes(), desenhos.Bytes(), cenas.Bytes(), indices.Bytes(), d.pontos.Bytes(), herois}
-	campos := []uint32{passoMundo, uint32(cenas.Len() / 24), larguraGuia, alturaGuia, uint32(nLug), uint32(nPaginas), uint32(len(d.unicos))}
+	partes := [][]byte{paleta, lugares.Bytes(), paginas.Bytes(), desenhos.Bytes(), cenas.Bytes(), indices.Bytes(), d.pontos.Bytes(), herois, soltos, pontos, nomesPontos}
+	campos := []uint32{passoMundo, uint32(cenas.Len() / 24), larguraGuia, alturaGuia, uint32(nLug), uint32(nPaginas), uint32(len(d.unicos)), uint32(len(pontos) / 12)}
 	for _, x := range partes {
 		campos = append(campos, secao(len(x)))
 	}
@@ -302,6 +316,77 @@ func (m *mundo) ladrilhos(d *deposito, fundo uint32) (mapas [tamanhos][]byte, er
 		}
 	}
 	return mapas, nil
+}
+
+// esconderijos escolhe, em cada rota, onde mostrar um Pokémon que anda solto por ela: o mato mais perto
+// do meio de todo o mato dali. Cada ponto traz o mapa, a posição em passos e o nome da rota.
+func (m *mundo) esconderijos(g *guia) (pontos, nomes []byte, err error) {
+	type lugar struct{ x, z, bloco int }
+	mato := map[int][]lugar{}
+	for i, mapa := range m.mapas {
+		if m.blocos[i] == semBloco || int(mapa) >= nMapas {
+			continue
+		}
+		b, err := narc(m.terreno, int(m.blocos[i]))
+		if err != nil {
+			return nil, nil, err
+		}
+		chao := b[20+int(le16(b, 18)):]
+		for q := 0; q < 1024; q++ {
+			if tipo := chao[q*2]; tipo == 2 || tipo == 3 { // mato baixo e alto
+				mato[int(mapa)] = append(mato[int(mapa)], lugar{i%m.l*32 + q%32, i/m.l*32 + q/32, i})
+			}
+		}
+	}
+	for mapa := 0; mapa < nMapas; mapa++ {
+		l := mato[mapa]
+		grupo := int(m.cabecalhos[mapa*24+18])
+		if len(l) == 0 || grupo >= len(g.nomes) {
+			continue
+		}
+		sx, sz := 0, 0
+		for _, p := range l {
+			sx, sz = sx+p.x, sz+p.z
+		}
+		melhor, perto := l[0], math.MaxInt
+		for _, p := range l {
+			dx, dz := p.x*len(l)-sx, p.z*len(l)-sz
+			if d := dx*dx + dz*dz; d < perto {
+				melhor, perto = p, d
+			}
+		}
+		// o que é alto sobe no desenho
+		ts, err := m.bloco(melhor.bloco)
+		if err != nil {
+			return nil, nil, err
+		}
+		z := float64(melhor.z) - altura(ts, float64(melhor.x)+.5, float64(melhor.z)+.5)*inclinacao
+		nome := g.nomes[grupo]
+		for _, v := range []int{mapa, melhor.x, max(0, int(z)), g.l.largura(nome)} {
+			pontos = binary.LittleEndian.AppendUint16(pontos, uint16(v))
+		}
+		pontos = binary.LittleEndian.AppendUint32(pontos, uint32(len(nomes)))
+		nomes = append(nomes, g.l.desenhar(nome)...)
+	}
+	return pontos, nomes, nil
+}
+
+// altura é a do ponto mais alto do terreno em um lugar.
+func altura(ts []triangulo, x, z float64) float64 {
+	alta := 0.0
+	for _, t := range ts {
+		a, b, c := t.v[0], t.v[1], t.v[2]
+		area := (b.x-a.x)*(c.z-a.z) - (c.x-a.x)*(b.z-a.z)
+		if math.Abs(area) < 1e-6 {
+			continue
+		}
+		p := ((x-a.x)*(c.z-a.z) - (c.x-a.x)*(z-a.z)) / area
+		q := ((b.x-a.x)*(z-a.z) - (x-a.x)*(b.z-a.z)) / area
+		if p >= 0 && q >= 0 && p+q <= 1 {
+			alta = max(alta, a.y+(b.y-a.y)*p+(c.y-a.y)*q)
+		}
+	}
+	return alta
 }
 
 // desenhoDosHerois separa os passos do personagem: o menino e a menina, virados para cima, para baixo,

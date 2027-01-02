@@ -1504,10 +1504,10 @@ index c08c753..fa61f97 100644
  
 diff --git a/src/libretro/render/worldmap.cpp b/src/libretro/render/worldmap.cpp
 new file mode 100644
-index 0000000..d53a469
+index 0000000..3a3a83a
 --- /dev/null
 +++ b/src/libretro/render/worldmap.cpp
-@@ -0,0 +1,380 @@
+@@ -0,0 +1,485 @@
 +// The game's world seen from above, with a guide. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "worldmap.hpp"
@@ -1525,7 +1525,7 @@ index 0000000..d53a469
 +using namespace melonDS;
 +
 +namespace {
-+    // File: "FLMUND02", game code, a hash of the ROM's contents, then these and the sections
++    // File: "FLMUND03", game code, a hash of the ROM's contents, then these and the sections
 +    struct Header {
 +        char Magic[8];
 +        char Game[4];
@@ -1533,7 +1533,7 @@ index 0000000..d53a469
 +        u32 Scale; // pixels per step in the closest zoom; each of the others is half of the one before
 +        u32 SceneCount;
 +        u32 PageWidth, PageHeight;
-+        u32 PlaceCount, PageCount, TileCount;
++        u32 PlaceCount, PageCount, TileCount, SpotCount;
 +        u32 PaletteAt; // 256 pixels, XRGB8888
 +        u32 PlacesAt;  // { map, first page, pages, 0 }, 16 bits each
 +        u32 PagesAt;   // { offset, size }
@@ -1542,8 +1542,20 @@ index 0000000..d53a469
 +        u32 IndexAt;   // which tile goes where, 32 bits each
 +        u32 TilesAt;   // 32x32 pixels, RGB565
 +        u32 HeroesAt;  // the boy and the girl, looking up, down, left, right: four 32x32 frames each, ARGB
++        u32 RoamersAt; // the Pokémon that roam, 32x32, ARGB, in the order of ROAMERS
++        u32 SpotsAt;   // where to show them on each route
++        u32 NamesAt;   // the names of the routes, 16 rows, a byte per pixel
 +    };
-+    static_assert(sizeof(Header) == 92);
++    static_assert(sizeof(Header) == 108);
++
++    struct Spot {
++        u16 Map, X, Y; // in steps
++        u16 NameWidth;
++        u32 Name; // from NamesAt
++    };
++    static_assert(sizeof(Spot) == 12);
++    constexpr u16 ROAMERS[] = { 243, 244, 380, 381 }; // Raikou, Entei, Latias, Latios
++
 +    constexpr unsigned ZOOMS = 3, HERO = 32, HERO_FRAMES = 32;
 +
 +    struct Scene {
@@ -1639,12 +1651,17 @@ index 0000000..d53a469
 +    const auto& h = *reinterpret_cast<const Header*>(_file.data());
 +    const u64 total = _file.size();
 +    const auto fits = [&](u32 at, u64 bytes) { return !(at & 3) && at + bytes <= total; };
-+    bool good = memcmp(h.Magic, "FLMUND02", 8) == 0 && memcmp(h.Game, nds.GetNDSCart()->GetHeader().GameCode, 4) == 0
++    bool good = memcmp(h.Magic, "FLMUND03", 8) == 0 && memcmp(h.Game, nds.GetNDSCart()->GetHeader().GameCode, 4) == 0
 +        && h.Scale == 16 && h.SceneCount > 0 && h.SceneCount <= 1024 && h.PageWidth < WIDTH && h.PageHeight == HEIGHT
 +        && h.PlaceCount <= 1024 && h.PageCount <= 65536 && h.TileCount <= (1 << 20) && fits(h.HeroesAt, HERO_FRAMES * HERO * HERO * 4)
 +        && fits(h.PaletteAt, 1024) && fits(h.PlacesAt, u64(h.PlaceCount) * 8) && fits(h.PagesAt, u64(h.PageCount) * 8) && h.RunsAt <= total
 +        && fits(h.ScenesAt, u64(h.SceneCount) * sizeof(Scene)) && fits(h.IndexAt, 0)
 +        && fits(h.TilesAt, u64(h.TileCount) * TILE * TILE * 2);
++    good = good && h.SpotCount <= 1024 && fits(h.SpotsAt, u64(h.SpotCount) * sizeof(Spot)) && fits(h.RoamersAt, 4 * HERO * HERO * 4);
++    for (u32 i = 0; good && i < h.SpotCount; ++i) {
++        const auto& spot = reinterpret_cast<const Spot*>(_file.data() + h.SpotsAt)[i];
++        good = u64(h.NamesAt) + spot.Name + spot.NameWidth * 16 <= total;
++    }
 +    for (u32 i = 0; good && i < h.PageCount; ++i) {
 +        const auto* page = reinterpret_cast<const u32*>(_file.data() + h.PagesAt) + i * 2;
 +        good = u64(h.RunsAt) + page[0] + page[1] <= total;
@@ -1707,6 +1724,88 @@ index 0000000..d53a469
 +        }
 +}
 +
++void MelonDsDs::WorldMap::DrawRoamers(const NDS& nds, uint32_t* dst, size_t stride, int width, int left, int top, int scale, bool inWorld) const noexcept {
++    // The save in memory: its 22nd block has four of { map, IVs, personality, species, HP, level, status, active }
++    constexpr u32 BLOCKS = 0x23014, ROAMER_BLOCK = 21;
++    const u32 save = Read32(nds, Read32(nds, FIELD) + 0xC);
++    if (!InRam(save, BLOCKS + 0x2A0) || Read32(nds, save + BLOCKS + ROAMER_BLOCK * 16) != ROAMER_BLOCK)
++        return;
++    const u32 roamers = save + 0x10 + Read32(nds, save + BLOCKS + ROAMER_BLOCK * 16 + 8) + 16;
++    if (!InRam(roamers, 80))
++        return;
++
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const auto* spots = reinterpret_cast<const Spot*>(_file.data() + h.SpotsAt);
++    const auto put = [&](int px, int py, u32 color) {
++        if (px >= 0 && py >= 0 && px < width && py < int(HEIGHT))
++            dst[py * stride + px] = color;
++    };
++    constexpr int HALF = HERO / 2, NAME = 16;
++    int previousX = -1000, previousY = -1000, column = 0;
++    for (u32 i = 0; i < 4; ++i) {
++        const u32 roamer = roamers + i * 20;
++        const u32 species = Read32(nds, roamer + 12) & 0xFFFF;
++        const auto* which = std::find(std::begin(ROAMERS), std::end(ROAMERS), species);
++        if (which == std::end(ROAMERS) || Read8(nds, roamer + 18) != 1)
++            continue;
++        const u32 route = Read32(nds, roamer);
++        const auto* spot = std::find_if(spots, spots + h.SpotCount, [&](const Spot& s) { return s.Map == route; });
++        if (spot == spots + h.SpotCount)
++            continue;
++
++        // In view, over the route; otherwise, on the edge, towards it
++        const int side = std::max(HALF, spot->NameWidth / 2 + 3) + 3;
++        const int wantedX = spot->X * scale + scale / 2 - left, wantedY = spot->Y * scale + scale / 2 - top;
++        int x = std::clamp(wantedX, side, width - side), y = std::clamp(wantedY, HALF + 4, int(HEIGHT) - HALF - NAME - 4);
++        if (!inWorld) {
++            x = 44 + column++ * 84;
++            y = HEIGHT - HALF - NAME - 6;
++        }
++        const bool away = inWorld && (std::abs(wantedX - x) > side || std::abs(wantedY - y) > HALF + NAME);
++        if (inWorld && std::abs(x - previousX) < side * 2 && std::abs(y - previousY) < 56) // both in the same place
++            y = previousY + (previousY > int(HEIGHT) / 2 ? -56 : 56);
++        previousX = x;
++        previousY = y;
++
++        const auto* pixels = reinterpret_cast<const u32*>(_file.data() + h.RoamersAt) + (which - ROAMERS) * HERO * HERO;
++        const auto solid = [&](int u, int v) {
++            return u >= 0 && v >= 0 && u < int(HERO) && v < int(HERO) && pixels[v * HERO + u] >> 24;
++        };
++        const int hop = away ? 0 : _frame / 16 % 2;
++        for (int v = -2; v <= int(HERO) + 1; ++v)
++            for (int u = -2; u <= int(HERO) + 1; ++u) {
++                const int px = x - HALF + u, py = y - HALF + v - hop;
++                if (solid(u, v))
++                    put(px, py, pixels[v * HERO + u]);
++                else {
++                    bool near = false;
++                    for (int q = 0; q < 25 && !near; ++q)
++                        near = solid(u + q % 5 - 2, v + q / 5 - 2);
++                    if (near)
++                        put(px, py, GOLD);
++                }
++            }
++        const u8* name = _file.data() + h.NamesAt + spot->Name;
++        const int nameX = x - spot->NameWidth / 2, nameY = y + HALF + 1;
++        for (int v = -1; v <= NAME; ++v)
++            for (int u = -3; u < spot->NameWidth + 3; ++u) {
++                const bool ink = v >= 0 && v < NAME && u >= 0 && u < spot->NameWidth && name[v * spot->NameWidth + u];
++                put(nameX + u, nameY + v, ink ? (away ? GOLD : WHITE) : DARK);
++            }
++        if (away) { // An arrow on the side of the name that looks at the route
++            const float dx = wantedX - x, dy = wantedY - y, length = std::max(1.f, std::hypot(dx, dy));
++            const float ax = dx / length, ay = dy / length;
++            const float tipX = x + ax * (HALF + 3), tipY = y + ay * (HALF + 3);
++            for (int v = -10; v <= 10; ++v)
++                for (int u = -10; u <= 10; ++u) {
++                    const float along = -(u * ax + v * ay), across = std::abs(u * ay - v * ax);
++                    if (along >= 0 && along <= 8 && across <= along * .8f)
++                        put(int(tipX) + u, int(tipY) + v, along > 2 && along < 7 && across < along * .8f - 1.3f ? RED : WHITE);
++                }
++        }
++    }
++}
++
 +void MelonDsDs::WorldMap::Draw(const NDS& nds, uint32_t* dst, size_t stride, const Player& player, int mouseX, int mouseY, bool pressed) noexcept {
 +    const u32 map = FindMap(nds);
 +    const bool clicked = pressed && !_wasPressed;
@@ -1733,6 +1832,10 @@ index 0000000..d53a469
 +        _place = chosen;
 +        _page = 0;
 +    }
++    // Between two places there's nothing for a moment; if it lasts, show the world around the cursor
++    _nowhere = chosen ? 0 : _nowhere + 1;
++    if (_nowhere > 10)
++        _place = 0;
 +
 +    // Caves and forests have maps of their own; everywhere else is in the world, the first scene
 +    const u32 mapId = _place ? Read8(nds, _place) | Read8(nds, _place + 1) << 8 : 0;
@@ -1860,6 +1963,8 @@ index 0000000..d53a469
 +        }
 +    }
 +
++    DrawRoamers(nds, dst, stride, width, left, top, scale, !shown);
++
 +    if (present) {
 +        // The drawing leans a little, to show the front of things: whatever is higher goes up (cenario.go)
 +        const bool inside = !shown && (player.LocalX != player.X || player.LocalY != player.Y);
@@ -1890,10 +1995,10 @@ index 0000000..d53a469
 +}
 diff --git a/src/libretro/render/worldmap.hpp b/src/libretro/render/worldmap.hpp
 new file mode 100644
-index 0000000..d287ed2
+index 0000000..831ba7e
 --- /dev/null
 +++ b/src/libretro/render/worldmap.hpp
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,72 @@
 +// The game's world seen from above, with a guide. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#pragma once
@@ -1940,6 +2045,8 @@ index 0000000..d287ed2
 +        bool Load(const melonDS::NDS& nds) noexcept;
 +        [[nodiscard]] bool Check(const melonDS::NDS& nds) const noexcept;
 +        void DrawPlayer(uint32_t* dst, size_t stride, int width, int x, int y, unsigned facing, bool girl) const noexcept;
++        /// The legendary Pokémon that roam, on the routes where they are now. If what's shown isn't the world, just in a corner
++        void DrawRoamers(const melonDS::NDS& nds, uint32_t* dst, size_t stride, int width, int left, int top, int scale, bool inWorld) const noexcept;
 +        void DrawPage(uint32_t* dst, size_t stride, unsigned page) const noexcept;
 +
 +        std::vector<uint8_t> _file {};
@@ -1957,6 +2064,7 @@ index 0000000..d287ed2
 +        bool _wasPressed = false;
 +        uint32_t _keys = 0;
 +        uint32_t _place = 0; ///< Row in the game's table of places
++        unsigned _nowhere = 0; ///< Frames with the cursor where there's nothing
 +        unsigned _page = 0;
 +        uint32_t _scene = 0; ///< What's being shown: the world, or a place with a map of its own
 +        float _x = 0, _y = 0; ///< What's in the middle, in steps
