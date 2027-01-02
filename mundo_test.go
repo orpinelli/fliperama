@@ -91,3 +91,18 @@ func TestNucleoLeOsMapas(t *testing.T) {
 		}
 	}
 }
+
+// A linha da tabela das árvores para cada lugar, conforme quantas o mapa tem.
+func TestArvores(t *testing.T) {
+	if len(tiposDeArvore) != 16 {
+		t.Fatal(len(tiposDeArvore), "linhas")
+	}
+	for _, c := range []struct {
+		i, n, algarismo int
+		tipo            byte
+	}{{0, 1, 1, naRara}, {1, 2, 0, naRara}, {2, 3, 0, emNenhuma}, {0, 4, 0, emNenhuma}, {3, 4, 9, naRara}, {7, 9, 0, naComum}, {4, 5, 9, emNenhuma}} {
+		if r := tiposDeArvore[formaDaArvore(c.i, c.n)][c.algarismo]; r != c.tipo {
+			t.Errorf("árvore %d de %d, algarismo %d: %d, esperava %d", c.i, c.n, c.algarismo, r, c.tipo)
+		}
+	}
+}

@@ -11,7 +11,11 @@ import (
 // vende e quais Pokémon aparecem ali. Nomes, preços e listas saem da ROM; só as frases sobre as
 // cidades são nossas.
 
-const larguraGuia, alturaGuia = 200, 384
+const (
+	larguraGuia, alturaGuia = 136, 384
+	fimGuia                 = alturaGuia - 20 // embaixo fica o número da página
+	espacoFonte             = 0x1DD
+)
 
 // notas diz o que há de importante em cada lugar, pelo número do mapa.
 var notas = map[int][]string{
@@ -29,7 +33,7 @@ var notas = map[int][]string{
 	60:  {"Sua casa", "Laboratório do Prof. Elm"},
 	67:  {"Centro Pokémon"},
 	73:  {"Centro Pokémon", "Ginásio: Falkner (Voador)", "Torre Sprout"},
-	74:  {"Centro Pokémon", "Ginásio: Bugsy (Inseto)", "Kurt: faz Poké Bolas", "  com apricorns"},
+	74:  {"Centro Pokémon", "Ginásio: Bugsy (Inseto)", "Kurt: faz Poké Bolas com apricorns"},
 	75:  {"Centro Pokémon", "Ginásio: Chuck (Lutador)", "Farmácia"},
 	76:  {"Centro Pokémon", "Ginásio: Whitney (Normal)", "Loja de departamentos", "Torre de Rádio", "Vira-Voltorb", "Loja de bicicletas", "Trem para Saffron"},
 	77:  {"Centro Pokémon", "Ginásio: Jasmine (Aço)", "Porto: S.S. Aqua", "Farol"},
@@ -37,11 +41,11 @@ var notas = map[int][]string{
 	87:  {"Centro Pokémon", "Ginásio: Pryce (Gelo)"},
 	89:  {"Centro Pokémon", "Ginásio: Clair (Dragão)", "Toca do Dragão"},
 	90:  {"Centro Pokémon", "Entrada da Caverna Prata"},
-	96:  {"Concurso de insetos:", "  terça, quinta e sábado", "Caminho do Domo Pokéathlon"},
+	96:  {"Concurso de insetos: terça, quinta e sábado", "Caminho do Domo Pokéathlon"},
 	36:  {"Centro Pokémon"},
 	11:  {"Centro Pokémon"},
 	18:  {"Centro Pokémon"},
-	174: {"Zona de Safári: os Pokémon", "  mudam conforme a área"},
+	174: {"Zona de Safári: os Pokémon mudam conforme a área"},
 	146: {"Ginásio: Blaine (Fogo)"},
 }
 
@@ -76,6 +80,14 @@ var coresGuia = map[int]uint32{corFundo: 0xFF17131F, corFaixa: 0xFF241D2D, corTe
 type pagina struct {
 	pontos []byte
 	y      int
+	ligas  []liga
+}
+
+// liga é um pedaço da página em que se pode clicar: leva a um ponto do mundo ou a um Pokémon.
+type liga struct {
+	de, ate int
+	pokemon bool
+	valor   uint32 // x e z, em passos, 16 bits cada; ou a espécie
 }
 
 type guia struct {
@@ -90,6 +102,8 @@ type guia struct {
 	precos    []byte
 	paginas   []*pagina
 	titulo    []int
+	areas     [][]int // os nomes das áreas do Safári
+	figura    int     // o Pokémon no título, se a página for sobre um
 }
 
 func (g *guia) pontear(p *pagina, x, y, larg int, des []byte, cor byte) {
@@ -119,21 +133,69 @@ func (g *guia) retangulo(p *pagina, x, y, l, a int, cor byte) {
 	}
 }
 
+// quebrar divide um texto em linhas que cabem na largura, sem cortar palavras.
+func (g *guia) quebrar(t []int, larg int) (linhas [][]int) {
+	ini, corte := 0, -1
+	for i := 0; i <= len(t); i++ {
+		if i < len(t) && t[i] != espacoFonte {
+			continue
+		}
+		if corte > ini && g.l.largura(t[ini:i]) > larg {
+			linhas = append(linhas, t[ini:corte])
+			ini = corte + 1
+		}
+		corte = i
+	}
+	return append(linhas, t[ini:])
+}
+
+// paragrafo escreve com quebra de linha e devolve a altura usada.
+func (g *guia) paragrafo(p *pagina, x, y, larg int, t []int, cor byte) int {
+	linhas := g.quebrar(t, larg)
+	for i, l := range linhas {
+		g.escrever(p, x, y+i*14, l, cor, false)
+	}
+	return len(linhas) * 14
+}
+
 // folha começa uma página com o nome do lugar no topo.
 func (g *guia) folha() *pagina {
-	p := &pagina{pontos: make([]byte, larguraGuia*alturaGuia), y: 30}
+	p := &pagina{pontos: make([]byte, larguraGuia*alturaGuia)}
 	for i := range p.pontos {
 		p.pontos[i] = corFundo
 	}
-	g.escrever(p, 10, 6, g.titulo, corOuro, false)
+	x, larg := 8, larguraGuia-14
+	if g.figura > 0 {
+		g.icone(p, g.figura, 2, -4)
+		x, larg = 38, larguraGuia-42
+	}
+	p.y = max(28, 12+g.paragrafo(p, x, 6, larg, g.titulo, corOuro))
 	g.paginas = append(g.paginas, p)
 	return p
+}
+
+func (g *guia) icone(p *pagina, especie, x, y int) {
+	for i, c := range g.icones[especie*1024:][:1024] {
+		if v := y + i/32; c != 0 && v >= 0 && v < alturaGuia {
+			p.pontos[v*larguraGuia+x+i%32] = c
+		}
+	}
+}
+
+// numerar põe embaixo de cada página qual ela é.
+func (g *guia) numerar() []*pagina {
+	if n := len(g.paginas); n > 1 {
+		for i, p := range g.paginas {
+			g.escrever(p, larguraGuia-6, alturaGuia-17, g.l.letras(fmt.Sprintf("página %d/%d", i+1, n)), corSuave, true)
+		}
+	}
+	return g.paginas
 }
 
 // lugar para mais alt pontos; se não couber, abre outra página e repete o cabeçalho da seção.
 func (g *guia) espaco(alt int, cabecalho func(*pagina)) *pagina {
 	p := g.paginas[len(g.paginas)-1]
-	if p.y+alt > alturaGuia-8 {
+	if p.y+alt > fimGuia {
 		p = g.folha()
 		if cabecalho != nil {
 			cabecalho(p)
@@ -145,7 +207,7 @@ func (g *guia) espaco(alt int, cabecalho func(*pagina)) *pagina {
 func (g *guia) secao(nome string, depois func(p *pagina, y int)) func(*pagina) {
 	return func(p *pagina) {
 		g.retangulo(p, 0, p.y, larguraGuia, 18, corFaixa)
-		g.escrever(p, 10, p.y+1, g.l.letras(nome), corTexto, false)
+		g.escrever(p, 8, p.y+1, g.l.letras(nome), corTexto, false)
 		if depois != nil {
 			depois(p, p.y+1)
 		}
@@ -154,21 +216,17 @@ func (g *guia) secao(nome string, depois func(p *pagina, y int)) func(*pagina) {
 }
 
 func (g *guia) texto(t string) {
-	p := g.espaco(16, nil)
-	if t[0] == ' ' { // continua a linha de cima
-		t = t[2:]
-	} else {
-		g.retangulo(p, 11, p.y+7, 3, 3, corOuro)
-	}
-	g.escrever(p, 20, p.y, g.l.letras(t), corTexto, false)
-	p.y += 16
+	letras := g.l.letras(t)
+	p := g.espaco(len(g.quebrar(letras, larguraGuia-22))*14+2, nil)
+	g.retangulo(p, 8, p.y+7, 3, 3, corOuro)
+	p.y += g.paragrafo(p, 16, p.y, larguraGuia-22, letras, corTexto) + 2
 }
 
 // loja lista os itens e os preços. Na loja comum, os itens chegam conforme as insígnias.
 func (g *guia) loja(nome string, lista int) {
 	type venda struct{ item, insignias int }
 	var v []venda
-	depois := func(p *pagina, y int) { g.escrever(p, larguraGuia-8, y, g.l.letras("Preço"), corSuave, true) }
+	depois := func(p *pagina, y int) { g.escrever(p, larguraGuia-6, y, g.l.letras("Preço"), corSuave, true) }
 	if lista < 0 {
 		const comum, n = 0x020FBF22, 19
 		precisa := []int{0, 0, 1, 3, 5, 7, 8}
@@ -197,16 +255,17 @@ func (g *guia) loja(nome string, lista int) {
 				if i == 1 {
 					t = "Com 1 insígnia"
 				}
-				g.escrever(p, 10, p.y, g.l.letras(t), corSuave, false)
+				g.escrever(p, 8, p.y, g.l.letras(t), corSuave, false)
 				p.y += 15
 			}
-			p := g.espaco(15, cab)
-			nome := g.itens[x.item]
-			g.escrever(p, 10, p.y, nome, corTexto, false)
+			var preco []int
 			if d, err := narc(g.precos, g.arquivoItem(x.item)); err == nil && len(d) > 2 {
-				g.escrever(p, larguraGuia-8, p.y, g.l.letras("$"+strconv.Itoa(int(le16(d, 0)))), corVerde, true)
+				preco = g.l.letras("$" + strconv.Itoa(int(le16(d, 0))))
 			}
-			p.y += 15
+			nome, larg := g.itens[x.item], larguraGuia-18-g.l.largura(preco)
+			p := g.espaco(len(g.quebrar(nome, larg))*14+1, cab)
+			g.escrever(p, larguraGuia-6, p.y, preco, corVerde, true)
+			p.y += g.paragrafo(p, 8, p.y, larg, nome, corTexto) + 1
 		}
 	}
 	g.paginas[len(g.paginas)-1].y += 6
@@ -251,106 +310,76 @@ func somar(l []bicho, especies []int, chances []int, qual int) []bicho {
 
 var coresSinais = [3]byte{corManha, corDia, corNoite}
 
-func (g *guia) bichos(nome string, l []bicho, sinais ...string) {
+// sinais escreve as iniciais de quando (ou com que vara) o Pokémon aparece; as que não valem, apagadas.
+func (g *guia) sinais(p *pagina, x, y int, quando [3]bool, nomes []string) {
+	for i, n := range nomes {
+		cor := byte(corLinha)
+		if quando[i] {
+			cor = coresSinais[i]
+		}
+		t := g.l.letras(strings.ToUpper(n[:1]))
+		g.escrever(p, x, y, t, cor, false)
+		x += g.l.largura(t) + 4
+	}
+}
+
+// legenda explica as iniciais.
+func (g *guia) legenda(p *pagina, nomes []string) {
+	x := 8
+	for i, n := range nomes {
+		t := g.l.letras(n)
+		g.escrever(p, x, p.y-2, t, coresSinais[i], false)
+		x += g.l.largura(t) + 7
+	}
+	p.y += 13
+}
+
+func (g *guia) bichos(nome string, l []bicho, nomes ...string) {
 	if len(l) == 0 {
 		return
 	}
-	cab := g.secao(nome, func(p *pagina, y int) {
-		x := larguraGuia - 8
-		for i := len(sinais) - 1; i >= 0; i-- {
-			t := g.l.letras(sinais[i])
-			g.escrever(p, x, y, t, coresSinais[i], true)
-			x -= g.l.largura(t) + 6
+	alt := 24
+	if len(nomes) > 0 {
+		alt = 30
+	}
+	secao := g.secao(nome, nil)
+	cab := func(p *pagina) {
+		secao(p)
+		if len(nomes) > 0 {
+			g.legenda(p, nomes)
 		}
-	})
-	cab(g.espaco(21+24, nil))
+	}
+	cab(g.espaco(34+alt, nil))
 	for _, b := range l {
-		p := g.espaco(24, cab)
-		ic := g.icones[b.especie*1024:][:1024]
-		for i, c := range ic {
-			if y := p.y - 7 + i/32; c != 0 && y >= 0 && y < alturaGuia {
-				p.pontos[y*larguraGuia+4+i%32] = c
-			}
+		p := g.espaco(alt, cab)
+		g.icone(p, b.especie, 2, p.y-7+(alt-24)/2)
+		g.escrever(p, 36, p.y+4-(alt-24)/2, g.pokemon[b.especie], corTexto, false)
+		g.escrever(p, larguraGuia-6, p.y+4-(alt-24)/2, g.l.letras(fmt.Sprintf("%d%%", min(100, b.chance))), corSuave, true)
+		if len(nomes) > 0 {
+			g.sinais(p, 36, p.y+14, b.quando, nomes)
 		}
-		g.escrever(p, 40, p.y+4, g.pokemon[b.especie], corTexto, false)
-		x := larguraGuia - 8
-		for i := len(sinais) - 1; i >= 0; i-- {
-			cor := byte(corLinha)
-			if b.quando[i] {
-				cor = coresSinais[i]
-			}
-			t := g.l.letras(strings.ToUpper(sinais[i][:1]))
-			g.escrever(p, x, p.y+4, t, cor, true)
-			x -= g.l.largura(t) + 3
-		}
-		g.escrever(p, x-2, p.y+4, g.l.letras(fmt.Sprintf("%d%%", min(100, b.chance))), corSuave, true)
-		p.y += 24
+		p.ligas = append(p.ligas, liga{p.y, p.y + alt, true, uint32(b.especie)})
+		p.y += alt
 	}
 	g.paginas[len(g.paginas)-1].y += 5
 }
 
 // selvagens junta o que aparece em todos os andares ou partes de um lugar.
 func (g *guia) selvagens(mapas []int) {
-	var mato, agua, pesca, pedras, arvores []bicho
-	chMato, chAgua, chPedra := []int{20, 20, 10, 10, 10, 10, 5, 5, 4, 4, 1, 1}, []int{60, 30, 5, 4, 1}, []int{90, 10}
-	chVara := []int{60, 30, 5, 4, 1}
-	chArvore := []int{50, 15, 15, 10, 5, 5}
-	vistos := map[int]bool{}
+	var v vida
 	for _, m := range mapas {
-		if t, err := narc(g.arvores, m); err == nil && len(t) >= 76 && (le16(t, 0) > 0 || le16(t, 2) > 0) {
-			for grupo := 0; grupo < 3; grupo++ {
-				if grupo < 2 && le16(t, 0) == 0 || grupo == 2 && le16(t, 2) == 0 {
-					continue
-				}
-				var e []int
-				for k := 0; k < 6; k++ {
-					e = append(e, int(le16(t, 4+grupo*24+k*4)))
-				}
-				arvores = somar(arvores, e, chArvore, 0)
-			}
-		}
-		banco := int(g.prog[tabelaMapas-inicioProg+m*24])
-		if banco == 255 || vistos[banco] {
-			continue
-		}
-		vistos[banco] = true
-		b, err := narc(g.encontros, banco)
-		if err != nil || len(b) != 196 {
-			continue
-		}
-		ler := func(ini, n, passo int) (e []int) {
-			for k := 0; k < n; k++ {
-				e = append(e, int(le16(b, ini+k*passo)))
-			}
-			return
-		}
-		if b[0] > 0 {
-			for q := 0; q < 3; q++ {
-				mato = somar(mato, ler(0x14+q*24, 12, 2), chMato, q)
-			}
-		}
-		if b[1] > 0 {
-			agua = somar(agua, ler(0x66, 5, 4), chAgua, 0)
-		}
-		if b[2] > 0 {
-			pedras = somar(pedras, ler(0x7A, 2, 4), chPedra, 0)
-		}
-		for q := 0; q < 3; q++ {
-			if b[3+q] > 0 {
-				pesca = somar(pesca, ler(0x82+q*20, 5, 4), chVara, q)
-			}
-		}
+		g.somarVida(&v, m)
 	}
-	g.bichos("Andando", mato, "manhã", "dia", "noite")
-	g.bichos("Surfando", agua)
-	g.bichos("Pescando", pesca, "velha", "boa", "super")
-	g.bichos("Quebrando pedras", pedras)
-	g.bichos("Cabeçada nas árvores", arvores)
+	g.bichos("Andando", v.mato, dias...)
+	g.bichos("Surfando", v.agua)
+	g.bichos("Pescando", v.pesca, varas...)
+	g.bichos("Quebrando pedras", v.pedras)
+	g.bichos("Cabeçada na árvore", v.todasArvores())
 }
 
 // lugar monta as páginas de um ponto do mapa do Pokégear.
 func (g *guia) lugar(mapa int) []*pagina {
-	g.paginas = nil
+	g.paginas, g.figura = nil, 0
 	cab := func(m int) []byte { return g.prog[tabelaMapas-inicioProg+m*24:][:24] }
 	grupo := int(cab(mapa)[18])
 	for i, gr := range append([]int{grupo}, vizinhos[grupo]...) {
@@ -366,6 +395,7 @@ func (g *guia) lugar(mapa int) []*pagina {
 		g.titulo = g.nomes[gr]
 		quantas := len(g.paginas)
 		p := g.folha()
+		vazio := p.y + 4
 		if i == 0 {
 			for _, t := range notas[mapa] {
 				g.texto(t)
@@ -390,20 +420,15 @@ func (g *guia) lugar(mapa int) []*pagina {
 				g.loja(nome, l)
 			}
 		}
-		if len(g.paginas) == quantas+1 && p.y <= 34 { // nada a dizer
+		if len(g.paginas) == quantas+1 && p.y <= vazio { // nada a dizer
 			if i == 0 {
-				g.escrever(p, 10, 34, g.l.letras("Sem Pokémon selvagens"), corSuave, false)
+				g.paragrafo(p, 8, p.y, larguraGuia-14, g.l.letras("Sem Pokémon selvagens"), corSuave)
 			} else {
 				g.paginas = g.paginas[:quantas]
 			}
 		}
 	}
-	if n := len(g.paginas); n > 1 {
-		for i, p := range g.paginas {
-			g.escrever(p, larguraGuia-8, 6, g.l.letras(fmt.Sprintf("R: %d/%d", i+1, n)), corSuave, true)
-		}
-	}
-	return g.paginas
+	return g.numerar()
 }
 
 // encolher guarda a página como pares de quantidade e cor.

@@ -914,10 +914,10 @@ index c37e7a6..c120b7b 100644
          [[nodiscard]] unsigned GetControllerPortDevice(unsigned port) const noexcept {
 diff --git a/src/libretro/render/gamemap.cpp b/src/libretro/render/gamemap.cpp
 new file mode 100644
-index 0000000..715e6c6
+index 0000000..86d2c0b
 --- /dev/null
 +++ b/src/libretro/render/gamemap.cpp
-@@ -0,0 +1,543 @@
+@@ -0,0 +1,552 @@
 +// A game's own map, always on screen. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "gamemap.hpp"
@@ -1298,10 +1298,19 @@ index 0000000..715e6c6
 +        }
 +    }
 +
-+    // Is the bot going to play the Pokéathlon? A green or gray light, and the answer
++    // Is the bot going to play? A green or gray light, and the answer
 +    int signEnd = 3;
 +    constexpr u32 FIRST_DOME_MAP = 280, LAST_DOME_MAP = 287;
-+    if (autopilotSign.Known && (autopilotSign.Show || (_mapId >= FIRST_DOME_MAP && _mapId <= LAST_DOME_MAP))) {
++    // For a while: when it starts to matter and when it changes
++    const bool matters = autopilotSign.Known && (autopilotSign.Show || (_mapId >= FIRST_DOME_MAP && _mapId <= LAST_DOME_MAP));
++    if (!matters)
++        _signFrames = 0;
++    else if (_signFrames == 0 || autopilotSign.On != _signOn)
++        _signFrames = 240;
++    else if (_signFrames > 1)
++        --_signFrames;
++    _signOn = autopilotSign.On;
++    if (_signFrames > 1) {
 +        const bool on = autopilotSign.On;
 +        const auto* sign = reinterpret_cast<const u32*>(_file.data() + h.SignsAt) + (on ? 18 : 19) * 2;
 +        const int width = std::min(sign[1], 90u);
@@ -1463,10 +1472,10 @@ index 0000000..715e6c6
 +}
 diff --git a/src/libretro/render/gamemap.hpp b/src/libretro/render/gamemap.hpp
 new file mode 100644
-index 0000000..b23460a
+index 0000000..4f97d55
 --- /dev/null
 +++ b/src/libretro/render/gamemap.hpp
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,60 @@
 +// A game's own map, always on screen. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#pragma once
@@ -1522,6 +1531,8 @@ index 0000000..b23460a
 +        size_t _onLand = 0; ///< How many of them, from the first, are on land
 +        std::vector<uint32_t> _shining {};
 +        unsigned _shineFrame = 0;
++        unsigned _signFrames = 0; ///< How long the bot's sign stays
++        bool _signOn = false;
 +        unsigned _frame = 0;
 +    };
 +}
@@ -1586,10 +1597,10 @@ index c08c753..fa61f97 100644
  
 diff --git a/src/libretro/render/worldmap.cpp b/src/libretro/render/worldmap.cpp
 new file mode 100644
-index 0000000..2eade8d
+index 0000000..6b6d029
 --- /dev/null
 +++ b/src/libretro/render/worldmap.cpp
-@@ -0,0 +1,485 @@
+@@ -0,0 +1,903 @@
 +// The game's world seen from above, with a guide. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "worldmap.hpp"
@@ -1598,7 +1609,9 @@ index 0000000..2eade8d
 +#include <cmath>
 +#include <cstdio>
 +#include <cstring>
++#include <utility>
 +
++#include <libretro.h>
 +#include <NDS.h>
 +#include <NDSCart.h>
 +
@@ -1607,7 +1620,7 @@ index 0000000..2eade8d
 +using namespace melonDS;
 +
 +namespace {
-+    // File: "FLMUND03", game code, a hash of the ROM's contents, then these and the sections
++    // File: "FLMUND04", game code, a hash of the ROM's contents, then these and the sections
 +    struct Header {
 +        char Magic[8];
 +        char Game[4];
@@ -1616,9 +1629,10 @@ index 0000000..2eade8d
 +        u32 SceneCount;
 +        u32 PageWidth, PageHeight;
 +        u32 PlaceCount, PageCount, TileCount, SpotCount;
++        u32 DetailCount, LinkCount, MapCount, SpeciesCount, WhereCount;
 +        u32 PaletteAt; // 256 pixels, XRGB8888
 +        u32 PlacesAt;  // { map, first page, pages, 0 }, 16 bits each
-+        u32 PagesAt;   // { offset, size }
++        u32 PagesAt;   // { offset, size, first link, links }
 +        u32 RunsAt;    // the pages: { length, color } pairs
 +        u32 ScenesAt;  // the world, then the places with maps of their own
 +        u32 IndexAt;   // which tile goes where, 32 bits each
@@ -1626,9 +1640,40 @@ index 0000000..2eade8d
 +        u32 HeroesAt;  // the boy and the girl, looking up, down, left, right: four 32x32 frames each, ARGB
 +        u32 RoamersAt; // the Pokémon that roam, 32x32, ARGB, in the order of ROAMERS
 +        u32 SpotsAt;   // where to show them on each route
-+        u32 NamesAt;   // the names of the routes, 16 rows, a byte per pixel
++        u32 NamesAt;   // the names, 16 rows, a byte per pixel
++        u32 DetailsAt; // { map, kind of ground, first page, pages }, 16 bits each
++        u32 LinksAt;   // what can be clicked on the pages
++        u32 GroundAt;  // for each scene, the map of each block, 16 bits, and the kind of each step, 8 bits
++        u32 LabelsAt;  // { name, width } of each map, then the list's title
++        u32 SpeciesAt; // the Pokémon that can be caught
++        u32 WheresAt;  // and where
++        u32 IconsAt;   // 32x32, a byte per pixel
++        u32 TreesAt;   // what each kind of tree is for each last digit of the trainer's number
 +    };
-+    static_assert(sizeof(Header) == 108);
++    static_assert(sizeof(Header) == 160);
++
++    struct Link {
++        u16 From, To; // rows of the page
++        u16 IsSpecies, Unused;
++        u16 X, Y; // in steps; or the row in the list, in X
++    };
++    static_assert(sizeof(Link) == 12);
++
++    struct Species {
++        u16 Number, FirstPage, Pages, NameWidth;
++        u32 Name, FirstWhere, Wheres;
++    };
++    static_assert(sizeof(Species) == 20);
++
++    struct Where {
++        u16 Map, X, Y;
++        u16 Kinds; // a bit for each; bit 0 is for what's not on the ground
++    };
++    static_assert(sizeof(Where) == 8);
++
++    // Kinds of ground. In the file, a tree with Pokémon is FORMS or more: a row of the table of trees
++    enum Kind : unsigned { Nothing = 0, Grass = 1, Water = 2, CommonTree = 3, RareTree = 4, SecretTree = 5, Bare = 6, FORMS = 16 };
++    constexpr unsigned TREE_FORMS = 16;
 +
 +    struct Spot {
 +        u16 Map, X, Y; // in steps
@@ -1638,17 +1683,20 @@ index 0000000..2eade8d
 +    static_assert(sizeof(Spot) == 12);
 +    constexpr u16 ROAMERS[] = { 243, 244, 380, 381 }; // Raikou, Entei, Latias, Latios
 +
-+    constexpr unsigned ZOOMS = 3, HERO = 32, HERO_FRAMES = 32;
++    constexpr unsigned ZOOMS = 7, HERO = 32, HERO_FRAMES = 32;
 +
 +    struct Scene {
 +        u32 Map;
 +        u32 BlocksX, BlocksY; // blocks of 32x32 steps
 +        u32 At[ZOOMS]; // from IndexAt, the closest first
++        u32 Ground; // from GroundAt
 +    };
-+    static_assert(sizeof(Scene) == 24);
++    static_assert(sizeof(Scene) == 44);
 +
 +    constexpr int TILE = 32, BLOCK = 32; // pixels, steps
-+    constexpr u32 BACKGROUND = 0xFF17131F, WHITE = 0xFFF6F0E4, RED = 0xFFE0143C, DARK = 0xFF1A1020, GOLD = 0xFFFFC857;
++    constexpr u32 BACKGROUND = 0xFF17131F, WHITE = 0xFFF6F0E4, RED = 0xFFE0143C, DARK = 0xFF1A1020, GOLD = 0xFFFFC857, QUIET = 0xFFA79FB8, PANEL = 0xFF3A3047;
++    // The list: cells with the icons, under a title
++    constexpr int CELL_X = 31, CELL_Y = 29, COLUMNS = 8, ROWS = 6, TITLE = 18;
 +
 +    // HeartGold (USA): the running application is a chain of managers with a function and its data
 +    constexpr u32 FIELD = 0x021D4158, FLY_MAP = 0x021ED8B5, GEAR = 0x021E6521, GEAR_MAP = 0x021E779D;
@@ -1668,6 +1716,30 @@ index 0000000..2eade8d
 +
 +    u8 Read8(const NDS& nds, u32 address) noexcept {
 +        return Read32(nds, address) >> ((address & 3) * 8);
++    }
++
++    /// Address of one block of the save, 0 if there's no save in memory yet
++    u32 SaveBlock(const NDS& nds, u32 id) noexcept {
++        constexpr u32 BLOCKS = 0x23014;
++        const u32 save = Read32(nds, Read32(nds, FIELD) + 0xC);
++        if (!InRam(save, BLOCKS + 0x2A0) || Read32(nds, save + BLOCKS + id * 16) != id)
++            return 0;
++        const u32 block = save + 0x10 + Read32(nds, save + BLOCKS + id * 16 + 8);
++        return InRam(block, 0x60) ? block : 0;
++    }
++
++    struct Roamer {
++        u32 Map, Species;
++    };
++
++    /// The Pokémon that roam: the save has four of { map, IVs, personality, species, HP, level, status, active }
++    std::vector<Roamer> FindRoamers(const NDS& nds) noexcept {
++        std::vector<Roamer> all;
++        if (const u32 block = SaveBlock(nds, 21))
++            for (u32 at = block + 16; at < block + 16 + 80; at += 20)
++                if (Read8(nds, at + 18) == 1)
++                    all.push_back({ Read32(nds, at), Read32(nds, at + 12) & 0xFFFF });
++        return all;
 +    }
 +
 +    /// The data of the game's map screen, 0 if it isn't on
@@ -1733,28 +1805,46 @@ index 0000000..2eade8d
 +    const auto& h = *reinterpret_cast<const Header*>(_file.data());
 +    const u64 total = _file.size();
 +    const auto fits = [&](u32 at, u64 bytes) { return !(at & 3) && at + bytes <= total; };
-+    bool good = memcmp(h.Magic, "FLMUND03", 8) == 0 && memcmp(h.Game, nds.GetNDSCart()->GetHeader().GameCode, 4) == 0
++    bool good = memcmp(h.Magic, "FLMUND04", 8) == 0 && memcmp(h.Game, nds.GetNDSCart()->GetHeader().GameCode, 4) == 0
 +        && h.Scale == 16 && h.SceneCount > 0 && h.SceneCount <= 1024 && h.PageWidth < WIDTH && h.PageHeight == HEIGHT
 +        && h.PlaceCount <= 1024 && h.PageCount <= 65536 && h.TileCount <= (1 << 20) && fits(h.HeroesAt, HERO_FRAMES * HERO * HERO * 4)
-+        && fits(h.PaletteAt, 1024) && fits(h.PlacesAt, u64(h.PlaceCount) * 8) && fits(h.PagesAt, u64(h.PageCount) * 8) && h.RunsAt <= total
++        && fits(h.PaletteAt, 1024) && fits(h.PlacesAt, u64(h.PlaceCount) * 8) && fits(h.PagesAt, u64(h.PageCount) * 16) && h.RunsAt <= total
 +        && fits(h.ScenesAt, u64(h.SceneCount) * sizeof(Scene)) && fits(h.IndexAt, 0)
 +        && fits(h.TilesAt, u64(h.TileCount) * TILE * TILE * 2);
 +    good = good && h.SpotCount <= 1024 && fits(h.SpotsAt, u64(h.SpotCount) * sizeof(Spot)) && fits(h.RoamersAt, 4 * HERO * HERO * 4);
++    good = good && h.MapCount <= 1024 && h.SpeciesCount > 0 && h.SpeciesCount < 1024 && h.LinkCount < (1 << 20) && h.WhereCount < (1 << 20) && h.DetailCount < (1 << 16)
++        && fits(h.DetailsAt, u64(h.DetailCount) * 8) && fits(h.LinksAt, u64(h.LinkCount) * sizeof(Link)) && fits(h.LabelsAt, u64(h.MapCount + 1) * 8)
++        && fits(h.SpeciesAt, u64(h.SpeciesCount) * sizeof(Species)) && fits(h.WheresAt, u64(h.WhereCount) * sizeof(Where))
++        && fits(h.IconsAt, u64(h.SpeciesCount) * HERO * HERO) && fits(h.TreesAt, TREE_FORMS * 10) && fits(h.GroundAt, 0);
++    for (u32 i = 0; good && i <= h.MapCount; ++i) {
++        const auto* label = reinterpret_cast<const u32*>(_file.data() + h.LabelsAt) + i * 2;
++        good = u64(h.NamesAt) + label[0] + u64(label[1]) * 16 <= total;
++    }
++    for (u32 i = 0; good && i < h.SpeciesCount; ++i) {
++        const auto& one = reinterpret_cast<const Species*>(_file.data() + h.SpeciesAt)[i];
++        good = u64(h.NamesAt) + one.Name + one.NameWidth * 16 <= total && one.Pages > 0 && u32(one.FirstPage) + one.Pages <= h.PageCount
++            && u64(one.FirstWhere) + one.Wheres <= h.WhereCount;
++    }
++    for (u32 i = 0; good && i < h.DetailCount; ++i) {
++        const auto* detail = reinterpret_cast<const u16*>(_file.data() + h.DetailsAt) + i * 4;
++        good = detail[3] > 0 && u32(detail[2]) + detail[3] <= h.PageCount;
++    }
 +    for (u32 i = 0; good && i < h.SpotCount; ++i) {
 +        const auto& spot = reinterpret_cast<const Spot*>(_file.data() + h.SpotsAt)[i];
 +        good = u64(h.NamesAt) + spot.Name + spot.NameWidth * 16 <= total;
 +    }
 +    for (u32 i = 0; good && i < h.PageCount; ++i) {
-+        const auto* page = reinterpret_cast<const u32*>(_file.data() + h.PagesAt) + i * 2;
-+        good = u64(h.RunsAt) + page[0] + page[1] <= total;
++        const auto* page = reinterpret_cast<const u32*>(_file.data() + h.PagesAt) + i * 4;
++        good = u64(h.RunsAt) + page[0] + page[1] <= total && u64(page[2]) + page[3] <= h.LinkCount;
 +    }
 +    for (u32 i = 0; good && i < h.SceneCount; ++i) {
 +        const auto& scene = reinterpret_cast<const Scene*>(_file.data() + h.ScenesAt)[i];
 +        const u64 blocks = u64(scene.BlocksX) * scene.BlocksY;
 +        good = scene.BlocksX > 0 && scene.BlocksX <= 64 && scene.BlocksY > 0 && scene.BlocksY <= 64;
++        good = good && !(scene.Ground & 3) && u64(h.GroundAt) + scene.Ground + blocks * (2 + BLOCK * BLOCK) <= total;
 +        for (unsigned zoom = 0; good && zoom < ZOOMS; ++zoom) {
-+            const u32 across = h.Scale >> zoom; // tiles in a block: 32 steps in 32 pixels
-+            good = !(scene.At[zoom] & 3) && u64(h.IndexAt) + scene.At[zoom] + blocks * across * across * 4 <= total;
++            const auto across = [&](u32 size) -> u64 { return ((size * BLOCK * h.Scale >> zoom) + TILE - 1) / TILE; }; // in tiles
++            good = !(scene.At[zoom] & 3) && u64(h.IndexAt) + scene.At[zoom] + across(scene.BlocksX) * across(scene.BlocksY) * 4 <= total;
 +        }
 +    }
 +    return good;
@@ -1763,7 +1853,7 @@ index 0000000..2eade8d
 +void MelonDsDs::WorldMap::DrawPage(uint32_t* dst, size_t stride, unsigned index) const noexcept {
 +    const auto& h = *reinterpret_cast<const Header*>(_file.data());
 +    const auto* colors = reinterpret_cast<const u32*>(_file.data() + h.PaletteAt);
-+    const auto* page = reinterpret_cast<const u32*>(_file.data() + h.PagesAt) + index * 2;
++    const auto* page = reinterpret_cast<const u32*>(_file.data() + h.PagesAt) + index * 4;
 +    const u8* runs = _file.data() + h.RunsAt + page[0];
 +    const u32 area = h.PageWidth * h.PageHeight;
 +    u32 at = 0;
@@ -1806,16 +1896,7 @@ index 0000000..2eade8d
 +        }
 +}
 +
-+void MelonDsDs::WorldMap::DrawRoamers(const NDS& nds, uint32_t* dst, size_t stride, int width, int left, int top, int scale, bool inWorld) const noexcept {
-+    // The save in memory: its 22nd block has four of { map, IVs, personality, species, HP, level, status, active }
-+    constexpr u32 BLOCKS = 0x23014, ROAMER_BLOCK = 21;
-+    const u32 save = Read32(nds, Read32(nds, FIELD) + 0xC);
-+    if (!InRam(save, BLOCKS + 0x2A0) || Read32(nds, save + BLOCKS + ROAMER_BLOCK * 16) != ROAMER_BLOCK)
-+        return;
-+    const u32 roamers = save + 0x10 + Read32(nds, save + BLOCKS + ROAMER_BLOCK * 16 + 8) + 16;
-+    if (!InRam(roamers, 80))
-+        return;
-+
++void MelonDsDs::WorldMap::DrawRoamers(const NDS& nds, uint32_t* dst, size_t stride, int width, int left, int top, float scale, bool inWorld) const noexcept {
 +    const auto& h = *reinterpret_cast<const Header*>(_file.data());
 +    const auto* spots = reinterpret_cast<const Spot*>(_file.data() + h.SpotsAt);
 +    const auto put = [&](int px, int py, u32 color) {
@@ -1824,20 +1905,18 @@ index 0000000..2eade8d
 +    };
 +    constexpr int HALF = HERO / 2, NAME = 16;
 +    int previousX = -1000, previousY = -1000, column = 0;
-+    for (u32 i = 0; i < 4; ++i) {
-+        const u32 roamer = roamers + i * 20;
-+        const u32 species = Read32(nds, roamer + 12) & 0xFFFF;
++    for (const auto& [route, species] : FindRoamers(nds)) {
 +        const auto* which = std::find(std::begin(ROAMERS), std::end(ROAMERS), species);
-+        if (which == std::end(ROAMERS) || Read8(nds, roamer + 18) != 1)
++        if (which == std::end(ROAMERS))
 +            continue;
-+        const u32 route = Read32(nds, roamer);
-+        const auto* spot = std::find_if(spots, spots + h.SpotCount, [&](const Spot& s) { return s.Map == route; });
++        const u32 map = route;
++        const auto* spot = std::find_if(spots, spots + h.SpotCount, [&](const Spot& s) { return s.Map == map; });
 +        if (spot == spots + h.SpotCount)
 +            continue;
 +
 +        // In view, over the route; otherwise, on the edge, towards it
 +        const int side = std::max(HALF, spot->NameWidth / 2 + 3) + 3;
-+        const int wantedX = spot->X * scale + scale / 2 - left, wantedY = spot->Y * scale + scale / 2 - top;
++        const int wantedX = int((spot->X + .5f) * scale) - left, wantedY = int((spot->Y + .5f) * scale) - top;
 +        int x = std::clamp(wantedX, side, width - side), y = std::clamp(wantedY, HALF + 4, int(HEIGHT) - HALF - NAME - 4);
 +        if (!inWorld) {
 +            x = 44 + column++ * 84;
@@ -1888,6 +1967,177 @@ index 0000000..2eade8d
 +    }
 +}
 +
++void MelonDsDs::WorldMap::Write(uint32_t* dst, size_t stride, int width, int height, int x, int y, uint32_t name, uint32_t length, uint32_t color) const noexcept {
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const u8* pixels = _file.data() + h.NamesAt + name;
++    for (int v = 0; v < 16; ++v)
++        for (int u = 0; u < int(length); ++u)
++            if (pixels[v * length + u] && x + u >= 0 && x + u < width && y + v >= 0 && y + v < height)
++                dst[(y + v) * stride + x + u] = color;
++}
++
++void MelonDsDs::WorldMap::Label(uint32_t* dst, size_t stride, int width, int x, int y, uint32_t name, uint32_t length) const noexcept {
++    if (length == 0)
++        return;
++    const int boxWidth = int(length) + 10;
++    const int x0 = std::clamp(x - boxWidth / 2, 0, std::max(0, width - boxWidth)), y0 = y >= 28 ? y - 26 : y + 16;
++    for (int v = 0; v < 20; ++v)
++        for (int u = 0; u < boxWidth && x0 + u < width; ++u)
++            if (y0 + v < int(HEIGHT))
++                dst[(y0 + v) * stride + x0 + u] = v == 0 || u == 0 || v == 19 || u == boxWidth - 1 ? WHITE : BACKGROUND;
++    Write(dst, stride, width, HEIGHT, x0 + 5, y0 + 2, name, length, WHITE);
++}
++
++/// (x, y) is the corner of the 32x32 icon
++void MelonDsDs::WorldMap::DrawIcon(uint32_t* dst, size_t stride, int width, int height, int x, int y, unsigned index, bool outline) const noexcept {
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const auto* colors = reinterpret_cast<const u32*>(_file.data() + h.PaletteAt);
++    const u8* icon = _file.data() + h.IconsAt + index * HERO * HERO;
++    const auto solid = [&](int u, int v) { return u >= 0 && v >= 0 && u < int(HERO) && v < int(HERO) && icon[v * HERO + u]; };
++    for (int v = -1; v <= int(HERO); ++v)
++        for (int u = -1; u <= int(HERO); ++u) {
++            const int px = x + u, py = y + v;
++            if (px < 0 || py < 0 || px >= width || py >= height)
++                continue;
++            if (solid(u, v))
++                dst[py * stride + px] = colors[icon[v * HERO + u]] | 0xFF000000;
++            else if (outline && (solid(u - 1, v) || solid(u + 1, v) || solid(u, v - 1) || solid(u, v + 1)))
++                dst[py * stride + px] = GOLD;
++        }
++}
++
++/// All the Pokémon that can be caught; a little ball marks the ones the player already has in the Pokédex.
++void MelonDsDs::WorldMap::DrawList(const NDS& nds, uint32_t* dst, size_t stride, int pointed) const noexcept {
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const auto* species = reinterpret_cast<const Species*>(_file.data() + h.SpeciesAt);
++    const int width = LIST_WIDTH, height = LIST_HEIGHT;
++    for (int y = 0; y < height; ++y)
++        std::fill_n(dst + y * stride, width, BACKGROUND);
++
++    const int chosen = _pick == Pick::Species ? int(_species) : -1;
++    const u32 dex = SaveBlock(nds, 6);
++    const bool known = Read32(nds, dex) == 0xBEEFCAFE;
++    for (int i = _scroll * COLUMNS; i < int(h.SpeciesCount) && i < (_scroll + ROWS) * COLUMNS; ++i) {
++        const int x0 = i % COLUMNS * CELL_X, y0 = TITLE + (i / COLUMNS - _scroll) * CELL_Y;
++        if (i == chosen || i == pointed)
++            for (int y = 0; y < CELL_Y - 1; ++y)
++                for (int x = 0; x < CELL_X - 1; ++x) {
++                    const bool edge = y == 0 || x == 0 || y == CELL_Y - 2 || x == CELL_X - 2;
++                    dst[(y0 + y) * stride + x0 + x] = i == chosen && edge ? GOLD : PANEL;
++                }
++        DrawIcon(dst, stride, width, height, x0 - 1, y0 - 5, i, false);
++        const u32 number = species[i].Number - 1;
++        if (known && Read32(nds, dex + 4 + number / 32 * 4) >> number % 32 & 1)
++            for (int v = -3; v <= 3; ++v)
++                for (int u = -3; u <= 3; ++u)
++                    if (u * u + v * v <= 10) {
++                        const bool edge = u * u + v * v > 6;
++                        dst[(y0 + CELL_Y - 6 + v) * stride + x0 + CELL_X - 6 + u] = edge || v == 0 ? DARK : v < 0 ? RED : WHITE;
++                    }
++    }
++    const int shown = pointed >= 0 ? pointed : chosen;
++    if (shown >= 0)
++        Write(dst, stride, width, height, 6, 1, species[shown].Name, species[shown].NameWidth, pointed >= 0 ? WHITE : GOLD);
++    else {
++        const auto* title = reinterpret_cast<const u32*>(_file.data() + h.LabelsAt) + h.MapCount * 2;
++        Write(dst, stride, width, height, 6, 1, title[0], title[1], QUIET);
++    }
++    // How far the list goes
++    const int rows = (h.SpeciesCount + COLUMNS - 1) / COLUMNS, track = height - TITLE - 2;
++    const int bar = std::max(10, track * ROWS / std::max(rows, ROWS)), at = TITLE + (track - bar) * _scroll / std::max(1, rows - ROWS);
++    for (int y = TITLE; y < TITLE + track; ++y)
++        for (int x = 0; x < 4; ++x)
++            dst[y * stride + width - 6 + x] = y >= at && y < at + bar ? QUIET : PANEL;
++}
++
++/// The kind of a step of the scene, already knowing what this trainer's trees have.
++unsigned MelonDsDs::WorldMap::Ground(unsigned x, unsigned y) const noexcept {
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const auto& scene = reinterpret_cast<const Scene*>(_file.data() + h.ScenesAt)[_scene];
++    if (x >= scene.BlocksX * BLOCK || y >= scene.BlocksY * BLOCK)
++        return Nothing;
++    const u8 kind = _file[h.GroundAt + scene.Ground + scene.BlocksX * scene.BlocksY * 2 + y * scene.BlocksX * BLOCK + x];
++    if (kind < FORMS)
++        return kind == CommonTree ? Bare : kind;
++    return kind < FORMS + TREE_FORMS ? _file[h.TreesAt + (kind - FORMS) * 10 + _trainer] : Nothing;
++}
++
++void MelonDsDs::WorldMap::GoTo(float x, float y) noexcept {
++    _wantedX = x;
++    _wantedY = y;
++}
++
++void MelonDsDs::WorldMap::Choose(const NDS& nds, unsigned index, int width) noexcept {
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const auto& species = reinterpret_cast<const Species*>(_file.data() + h.SpeciesAt)[index];
++    const auto* where = reinterpret_cast<const Where*>(_file.data() + h.WheresAt) + species.FirstWhere;
++    _pick = Pick::Species;
++    _species = index;
++    _pickFirst = species.FirstPage;
++    _pickCount = species.Pages;
++    _page = 0;
++    std::fill(_glow.begin(), _glow.end(), 0);
++    int x0 = 1 << 20, y0 = 1 << 20, x1 = -1, y1 = -1;
++    const auto include = [&](int x, int y) {
++        x0 = std::min(x0, x);
++        y0 = std::min(y0, y);
++        x1 = std::max(x1, x);
++        y1 = std::max(y1, y);
++    };
++    for (u32 i = 0; i < species.Wheres; ++i) {
++        include(where[i].X, where[i].Y);
++        if (where[i].Map < _glow.size())
++            _glow[where[i].Map] |= where[i].Kinds;
++    }
++    const auto* spots = reinterpret_cast<const Spot*>(_file.data() + h.SpotsAt);
++    for (const auto& roamer : FindRoamers(nds))
++        for (u32 i = 0; roamer.Species == species.Number && i < h.SpotCount; ++i)
++            if (spots[i].Map == roamer.Map)
++                include(spots[i].X, spots[i].Y);
++    if (x1 < 0)
++        return;
++    // As close as it can be with all the places in view
++    _zoom = 2;
++    while (_zoom < ZOOMS - 1 && (((x1 - x0) * int(h.Scale) >> _zoom) > width - 48 || ((y1 - y0) * int(h.Scale) >> _zoom) > int(HEIGHT) - 48))
++        ++_zoom;
++    GoTo((x0 + x1) / 2.f, (y0 + y1) / 2.f);
++}
++
++void MelonDsDs::WorldMap::Inspect(unsigned x, unsigned y, bool closely) noexcept {
++    const auto& h = *reinterpret_cast<const Header*>(_file.data());
++    const auto& scene = reinterpret_cast<const Scene*>(_file.data() + h.ScenesAt)[_scene];
++    if (x >= scene.BlocksX * BLOCK || y >= scene.BlocksY * BLOCK)
++        return;
++    const auto* maps = reinterpret_cast<const u16*>(_file.data() + h.GroundAt + scene.Ground);
++    const u32 map = maps[y / BLOCK * scene.BlocksX + x / BLOCK];
++    const unsigned kind = closely ? Ground(x, y) : Nothing;
++    unsigned first = 0, count = 0;
++    const auto* details = reinterpret_cast<const u16*>(_file.data() + h.DetailsAt);
++    for (u32 i = 0; i < h.DetailCount && kind != Nothing; ++i)
++        if (details[i * 4] == map && details[i * 4 + 1] == kind) {
++            first = details[i * 4 + 2];
++            count = details[i * 4 + 3];
++        }
++    const bool found = count > 0;
++    const auto* places = reinterpret_cast<const u16*>(_file.data() + h.PlacesAt);
++    for (u32 i = 0; i < h.PlaceCount && !found; ++i)
++        if (places[i * 4] == map && u32(places[i * 4 + 1]) + places[i * 4 + 2] <= h.PageCount) {
++            first = places[i * 4 + 1];
++            count = places[i * 4 + 2];
++        }
++    if (count == 0)
++        return;
++    _pick = Pick::Spot;
++    _pickFirst = first;
++    _pickCount = count;
++    _pickX = x;
++    _pickY = y;
++    _page = 0;
++    std::fill(_glow.begin(), _glow.end(), 0);
++    if (found && map < _glow.size()) // From a tree without Pokémon, the ones that have them
++        _glow[map] = kind == Bare ? 1 << CommonTree | 1 << RareTree | 1 << SecretTree : 1 << kind;
++}
++
 +void MelonDsDs::WorldMap::Draw(const NDS& nds, uint32_t* dst, size_t stride, const Player& player, int mouseX, int mouseY, bool pressed) noexcept {
 +    const u32 map = FindMap(nds);
 +    const bool clicked = pressed && !_wasPressed;
@@ -1906,10 +2156,29 @@ index 0000000..2eade8d
 +    const bool opened = !_open;
 +    _open = true;
 +    ++_frame;
++    if (opened) {
++        _pick = Pick::Cursor;
++        _dragging = false;
++        _glow.assign(h.MapCount, 0);
++        if (const u32 profile = SaveBlock(nds, 1))
++            _trainer = Read32(nds, profile + 20) % 10;
++    }
++    _still = mouseX == _mouseX && mouseY == _mouseY ? _still + 1 : 0;
++    _mouseX = mouseX;
++    _mouseY = mouseY;
++    const int wheel = (retro::input_state(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_WHEELUP) ? 1 : 0)
++        - (retro::input_state(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_WHEELDOWN) ? 1 : 0);
 +
 +    // The game's cursor, in blocks; its map has two rows of scenery above the world's first
 +    const u32 position = Read32(nds, map + 0x110), chosen = Read32(nds, map + 0x118);
 +    const int cursorX = s16(position & 0xFFFF), cursorY = s16(position >> 16) - 2;
++    const bool moved = opened || position != _position;
++    _position = position;
++    if (moved && _pick != Pick::Cursor) {
++        _pick = Pick::Cursor;
++        _page = 0;
++        std::fill(_glow.begin(), _glow.end(), 0);
++    }
 +    if (chosen >= PLACES && chosen < PLACES + PLACE_COUNT * 16 && (chosen - PLACES) % 16 == 0 && (opened || chosen != _place)) {
 +        _place = chosen;
 +        _page = 0;
@@ -1919,24 +2188,132 @@ index 0000000..2eade8d
 +    if (_nowhere > 10)
 +        _place = 0;
 +
-+    // Caves and forests have maps of their own; everywhere else is in the world, the first scene
++    // The list
++    const bool onList = mouseX >= int(WIDTH) && mouseX < int(WIDTH + LIST_WIDTH) && mouseY >= 0 && mouseY < int(LIST_HEIGHT);
++    const int lastRow = std::max(0, int(h.SpeciesCount + COLUMNS - 1) / COLUMNS - ROWS);
++    if (onList && wheel)
++        _scroll -= wheel * 2;
++    if (onList && pressed && mouseX >= int(WIDTH) + COLUMNS * CELL_X)
++        _scroll = (mouseY - TITLE) * (lastRow + 1) / int(LIST_HEIGHT - TITLE);
++    _scroll = std::clamp(_scroll, 0, lastRow);
++    int pointed = -1;
++    if (onList && mouseY >= TITLE && mouseX < int(WIDTH) + COLUMNS * CELL_X && mouseY < TITLE + ROWS * CELL_Y)
++        pointed = (_scroll + (mouseY - TITLE) / CELL_Y) * COLUMNS + (mouseX - int(WIDTH)) / CELL_X;
++    if (pointed >= int(h.SpeciesCount))
++        pointed = -1;
++    if (clicked && pointed >= 0) {
++        if (_pick == Pick::Species && int(_species) == pointed) { // Again: back to normal
++            _pick = Pick::Cursor;
++            _page = 0;
++            std::fill(_glow.begin(), _glow.end(), 0);
++        }
++        else
++            Choose(nds, pointed, width);
++    }
++
++    // The guide
 +    const u32 mapId = _place ? Read8(nds, _place) | Read8(nds, _place + 1) << 8 : 0;
++    const auto pages = [&](unsigned& first, unsigned& count) {
++        first = _pickFirst;
++        count = _pickCount;
++        if (_pick != Pick::Cursor)
++            return;
++        count = 0;
++        const auto* places = reinterpret_cast<const u16*>(_file.data() + h.PlacesAt);
++        for (u32 i = 0; i < h.PlaceCount && mapId; ++i)
++            if (places[i * 4] == mapId && u32(places[i * 4 + 1]) + places[i * 4 + 2] <= h.PageCount) {
++                first = places[i * 4 + 1];
++                count = places[i * 4 + 2];
++            }
++    };
++    const bool onPage = mouseX >= width && mouseX < int(WIDTH) && mouseY >= 0 && mouseY < int(HEIGHT);
++    unsigned first = 0, count = 0;
++    pages(first, count);
++    bool jumped = false;
++    if (count > 0 && !opened) {
++        _page = std::min(_page, count - 1);
++        int turn = (fresh & (1 << 8) ? 1 : 0) - (fresh & (1 << 9) ? 1 : 0) - (onPage ? wheel : 0);
++        if (clicked && onPage) {
++            const auto* page = reinterpret_cast<const u32*>(_file.data() + h.PagesAt) + (first + _page) * 4;
++            const auto* links = reinterpret_cast<const Link*>(_file.data() + h.LinksAt) + page[2];
++            const auto* link = std::find_if(links, links + page[3], [&](const Link& l) { return mouseY >= l.From && mouseY < l.To; });
++            if (link == links + page[3])
++                turn = 1;
++            else if (link->IsSpecies) {
++                if (link->X < h.SpeciesCount) {
++                    Choose(nds, link->X, width);
++                    _scroll = std::clamp(int(link->X) / COLUMNS - ROWS / 2, 0, lastRow);
++                }
++            }
++            else {
++                _zoom = std::min(_zoom, 2u);
++                GoTo(link->X, link->Y);
++                jumped = true;
++            }
++        }
++        if (turn)
++            _page = (_page + count + turn) % count;
++        pages(first, count);
++    }
++
++    // Caves and forests have maps of their own; everywhere else is in the world, the first scene
 +    const auto* scenes = reinterpret_cast<const Scene*>(_file.data() + h.ScenesAt);
-+    u32 shown = 0;
-+    for (u32 i = 1; i < h.SceneCount; ++i)
++    u32 shown = _pick == Pick::Spot ? _scene : 0;
++    for (u32 i = 1; i < h.SceneCount && _pick == Pick::Cursor; ++i)
 +        if (scenes[i].Map == mapId)
 +            shown = i;
 +    const Scene& scene = scenes[shown];
 +    const bool changed = opened || shown != _scene;
 +    _scene = shown;
++    if (changed && shown) { // A small place starts closer
++        _placeZoom = 2;
++        while (_placeZoom > 0 && int(scene.BlocksX * BLOCK * h.Scale >> (_placeZoom - 1)) <= width && scene.BlocksY * BLOCK * h.Scale >> (_placeZoom - 1) <= HEIGHT)
++            --_placeZoom;
++    }
++    unsigned& zoom = shown ? _placeZoom : _zoom;
 +
-+    // Zoom: the Pokégear has its own; the mouse and the other map's X have ours
-+    const bool gameZoomed = Read32(nds, map + 0x138) & 1;
++    // Follow the cursor; over the player's block, show the very place where they are
++    const bool present = player.Known && (!shown || player.MapId == scene.Map);
++    const u32 playerX = shown ? player.LocalX : player.X, playerY = shown ? player.LocalY : player.Y;
++    if (_pick == Pick::Cursor && (moved || changed)) {
++        if (present && (shown || (int(playerX) / BLOCK == cursorX && int(playerY) / BLOCK == cursorY)))
++            GoTo(playerX, playerY);
++        else if (shown)
++            GoTo(scene.BlocksX * BLOCK / 2.f, scene.BlocksY * BLOCK / 2.f);
++        else
++            GoTo(cursorX * BLOCK + BLOCK / 2, cursorY * BLOCK + BLOCK / 2);
++    }
++
++    // Zoom: the wheel keeps what's under the mouse in place. The Pokégear has its own; the other map's X has ours
 +    const bool onMap = mouseX >= 0 && mouseX < width && mouseY >= 0 && mouseY < int(HEIGHT);
-+    const bool onPage = mouseX >= width && mouseX < int(WIDTH) && mouseY >= 0 && mouseY < int(HEIGHT);
-+    if (position != _position || opened)
-+        _awayX = _awayY = 0;
-+    _position = position;
++    const auto scaleOf = [&](unsigned level) { return float(h.Scale) / float(1 << level); };
++    // Never away from the drawing
++    const auto keepInside = [&] {
++        const float halfX = std::min(width / 2.f / scaleOf(zoom), scene.BlocksX * BLOCK / 2.f), halfY = std::min(HEIGHT / 2.f / scaleOf(zoom), scene.BlocksY * BLOCK / 2.f);
++        _wantedX = std::clamp(_wantedX, halfX, scene.BlocksX * BLOCK - halfX);
++        _wantedY = std::clamp(_wantedY, halfY, scene.BlocksY * BLOCK - halfY);
++    };
++    const bool gameZoomed = Read32(nds, map + 0x138) & 1;
++    const bool gameChanged = !opened && gameZoomed != _gameZoomed;
++    _gameZoomed = gameZoomed;
++    if (gameChanged || (!opened && fresh & (1 << 16) && Read32(nds, Read32(nds, Read32(nds, Read32(nds, FIELD)) + 4) + 4) == FLY_MAP))
++        zoom = zoom == 0 || zoom > 2 ? 2 : zoom - 1;
++    bool settled = changed; // Is there nothing to glide to?
++    if (onMap && wheel) {
++        // All the way out is when everything fits
++        unsigned farthest = 0;
++        while (farthest < ZOOMS - 1 && (int(scene.BlocksX * BLOCK * h.Scale >> farthest) > width || scene.BlocksY * BLOCK * h.Scale >> farthest > HEIGHT))
++            ++farthest;
++        const unsigned wanted = wheel > 0 ? (zoom > 0 ? zoom - 1 : 0) : std::min(zoom + 1, std::max(farthest, zoom));
++        if (wanted != zoom) {
++            const float dx = mouseX - width / 2.f, dy = mouseY - HEIGHT / 2.f;
++            const float underX = _x + dx / scaleOf(zoom), underY = _y + dy / scaleOf(zoom);
++            zoom = wanted;
++            GoTo(underX - dx / scaleOf(zoom), underY - dy / scaleOf(zoom));
++            settled = true;
++        }
++    }
++    const float scale = scaleOf(zoom);
 +    if (clicked && onMap) {
 +        _dragging = true;
 +        _dragged = false;
@@ -1946,61 +2323,57 @@ index 0000000..2eade8d
 +    const bool released = _dragging && !pressed;
 +    if (released)
 +        _dragging = false;
-+    const bool gameChanged = !opened && gameZoomed != _gameZoomed;
-+    _gameZoomed = gameZoomed;
-+    if (gameChanged || (released && !_dragged) || (!opened && fresh & (1 << 16) && Read32(nds, Read32(nds, Read32(nds, Read32(nds, FIELD)) + 4) + 4) == FLY_MAP))
-+        _zoom = (_zoom + 1) % ZOOMS;
-+    // A small place starts closer
-+    const bool small = shown && int(scene.BlocksX * BLOCK * h.Scale / 2) <= width && scene.BlocksY * BLOCK * h.Scale / 2 <= HEIGHT;
-+    const unsigned level = ZOOMS - 1 - (_zoom + small) % ZOOMS;
-+    const int scale = h.Scale >> level;
-+
-+    // Follow the cursor; over the player's block, show the very place where they are
-+    const bool present = player.Known && (!shown || player.MapId == scene.Map);
-+    const u32 playerX = shown ? player.LocalX : player.X, playerY = shown ? player.LocalY : player.Y;
-+    float x = cursorX * BLOCK + BLOCK / 2, y = cursorY * BLOCK + BLOCK / 2;
-+    if (shown) {
-+        x = scene.BlocksX * BLOCK / 2.f;
-+        y = scene.BlocksY * BLOCK / 2.f;
-+    }
-+    if (present && (shown || (int(playerX) / BLOCK == cursorX && int(playerY) / BLOCK == cursorY))) {
-+        x = playerX;
-+        y = playerY;
-+    }
 +    if (_dragging && (_dragged || std::abs(mouseX - _dragX) + std::abs(mouseY - _dragY) > 4)) {
-+        const float dx = float(_dragX - mouseX) / scale, dy = float(_dragY - mouseY) / scale;
-+        _awayX += dx;
-+        _awayY += dy;
-+        _x += dx;
-+        _y += dy;
++        GoTo(_x + float(_dragX - mouseX) / scale, _y + float(_dragY - mouseY) / scale);
 +        _dragged = true;
 +        _dragX = mouseX;
 +        _dragY = mouseY;
++        settled = true;
 +    }
-+    // Never away from the drawing
-+    const float halfX = std::min(width / 2.f / scale, scene.BlocksX * BLOCK / 2.f), halfY = std::min(HEIGHT / 2.f / scale, scene.BlocksY * BLOCK / 2.f);
-+    const float wantedX = std::clamp(x + _awayX, halfX, scene.BlocksX * BLOCK - halfX), wantedY = std::clamp(y + _awayY, halfY, scene.BlocksY * BLOCK - halfY);
-+    if (_awayX != 0 || _awayY != 0) {
-+        _awayX = wantedX - x;
-+        _awayY = wantedY - y;
++    keepInside();
++    if (settled) {
++        _x = _wantedX;
++        _y = _wantedY;
 +    }
-+    x = wantedX;
-+    y = wantedY;
-+    if (changed) {
-+        _x = x;
-+        _y = y;
-+    }
-+    _x += (x - _x) * .18f;
-+    _y += (y - _y) * .18f;
++    _x += (_wantedX - _x) * .18f;
++    _y += (_wantedY - _y) * .18f;
 +
-+    const int worldWidth = scene.BlocksX * BLOCK * scale, worldHeight = scene.BlocksY * BLOCK * scale;
++    const int worldWidth = scene.BlocksX * BLOCK * h.Scale >> zoom, worldHeight = scene.BlocksY * BLOCK * h.Scale >> zoom;
 +    const auto corner = [&](float middle, int view, int size) { // Whatever is smaller than the view goes in the middle
 +        return size <= view ? (size - view) / 2 : std::clamp(int(std::lround(middle * scale)) - view / 2, 0, size - view);
 +    };
 +    const int left = corner(_x, width, worldWidth), top = corner(_y, HEIGHT, worldHeight);
-+    const auto* index = reinterpret_cast<const u32*>(_file.data() + h.IndexAt + scene.At[level]);
++
++    // A click on a place of the chosen Pokémon gets closer to it; anywhere else, asks what's there
++    const auto* wheres = reinterpret_cast<const Where*>(_file.data() + h.WheresAt);
++    const auto& species = reinterpret_cast<const Species*>(_file.data() + h.SpeciesAt)[_species];
++    const auto toScreen = [&](u32 x, u32 y) { return std::pair { int((x + .5f) * scale) - left, int((y + .5f) * scale) - top }; };
++    const Where* under = nullptr;
++    if (_pick == Pick::Species && onMap && scale < 4) {
++        int best = 81;
++        for (u32 i = 0; i < species.Wheres; ++i) {
++            const auto& where = wheres[species.FirstWhere + i];
++            const auto [x, y] = toScreen(where.X, where.Y);
++            const int distance = (x - mouseX) * (x - mouseX) + (y - mouseY) * (y - mouseY);
++            if (distance < best) {
++                best = distance;
++                under = &where;
++            }
++        }
++    }
++    if (released && !_dragged && onMap && !jumped) {
++        if (under) {
++            _zoom = 2;
++            GoTo(under->X, under->Y);
++        }
++        else if (left + mouseX >= 0 && top + mouseY >= 0)
++            Inspect(unsigned((left + mouseX) / scale), unsigned((top + mouseY) / scale), scale >= 2);
++        pages(first, count);
++    }
++
++    const auto* index = reinterpret_cast<const u32*>(_file.data() + h.IndexAt + scene.At[zoom]);
 +    const auto* tiles = reinterpret_cast<const u16*>(_file.data() + h.TilesAt);
-+    const int columns = worldWidth / TILE;
++    const int columns = (worldWidth + TILE - 1) / TILE;
 +    for (int row = 0; row < int(HEIGHT); ++row) {
 +        u32* line = dst + row * stride;
 +        std::fill_n(line, width, shown ? 0xFF000000 : BACKGROUND);
@@ -2010,7 +2383,7 @@ index 0000000..2eade8d
 +        for (int column = std::max(0, -left); column < width && left + column < worldWidth; ) {
 +            const int u = left + column;
 +            const u32 tile = index[v / TILE * columns + u / TILE];
-+            const int run = std::min(TILE - u % TILE, width - column);
++            const int run = std::min({ TILE - u % TILE, width - column, worldWidth - u });
 +            if (tile < h.TileCount) {
 +                const u16* in = tiles + (tile * TILE + v % TILE) * TILE + u % TILE;
 +                for (int i = 0; i < run; ++i) {
@@ -2027,11 +2400,38 @@ index 0000000..2eade8d
 +            dst[py * stride + px] = color;
 +    };
 +
++    // The ground where the chosen Pokémon are, or like what was clicked, shines
++    if (_pick != Pick::Cursor) {
++        const int phase = _frame % 60, breath = phase < 30 ? phase : 59 - phase;
++        const u32 much = 70 + breath * 4;
++        const auto* maps = reinterpret_cast<const u16*>(_file.data() + h.GroundAt + scene.Ground);
++        for (int row = std::max(0, -top); row < int(HEIGHT) && top + row < worldHeight; ++row) {
++            const unsigned y = unsigned((top + row) / scale);
++            unsigned before = ~0u;
++            bool shines = false;
++            for (int column = std::max(0, -left); column < width && left + column < worldWidth; ++column) {
++                const unsigned x = unsigned((left + column) / scale);
++                if (x != before) {
++                    before = x;
++                    const u32 which = maps[y / BLOCK * scene.BlocksX + x / BLOCK];
++                    const unsigned mask = which < _glow.size() ? _glow[which] : 0;
++                    shines = mask && mask >> Ground(x, y) & 1 && Ground(x, y) != Nothing;
++                }
++                if (!shines)
++                    continue;
++                u32& pixel = dst[row * stride + column];
++                const auto mix = [&](u32 shift) { return ((pixel >> shift & 255) * (256 - much) + (GOLD >> shift & 255) * much) >> 8 << shift; };
++                pixel = 0xFF000000 | mix(16) | mix(8) | mix(0);
++            }
++        }
++    }
++
 +    // A frame around the selected place
-+    if (_place && !shown) {
++    if (_pick == Pick::Cursor && _place && !shown) {
++        const int side = int(BLOCK * h.Scale >> zoom);
 +        const u32 size = Read8(nds, _place + 4);
-+        const int x0 = Read8(nds, _place + 2) * BLOCK * scale - left, y0 = (Read8(nds, _place + 3) - 2) * BLOCK * scale - top;
-+        const int x1 = x0 + int(size & 15) * BLOCK * scale - 1, y1 = y0 + int(size >> 4 & 15) * BLOCK * scale - 1;
++        const int x0 = Read8(nds, _place + 2) * side - left, y0 = (Read8(nds, _place + 3) - 2) * side - top;
++        const int x1 = x0 + int(size & 15) * side - 1, y1 = y0 + int(size >> 4 & 15) * side - 1;
 +        for (int ring = 0; ring < 4; ++ring) {
 +            const u32 color = ring == 0 || ring == 3 ? DARK : GOLD;
 +            for (int px = x0 + ring; px <= x1 - ring; ++px) {
@@ -2052,22 +2452,51 @@ index 0000000..2eade8d
 +        const bool inside = !shown && (player.LocalX != player.X || player.LocalY != player.Y);
 +        const int rise = inside ? 0 : int(player.Height * .35f * scale);
 +        const bool girl = Read8(nds, map + 0x10E) == 1;
-+        DrawPlayer(dst, stride, width, int(playerX) * scale + scale / 2 - left, int(playerY) * scale + scale * 7 / 8 - rise - top, player.Facing, girl);
++        DrawPlayer(dst, stride, width, int((playerX + .5f) * scale) - left, int((playerY + .875f) * scale) - rise - top, player.Facing, girl);
 +    }
 +
-+    // The guide
-+    const auto* places = reinterpret_cast<const u16*>(_file.data() + h.PlacesAt);
-+    unsigned first = 0, count = 0;
-+    for (u32 i = 0; i < h.PlaceCount; ++i)
-+        if (places[i * 4] == mapId && u32(places[i * 4 + 1]) + places[i * 4 + 2] <= h.PageCount) {
-+            first = places[i * 4 + 1];
-+            count = places[i * 4 + 2];
++    const auto disc = [&](int x, int y, int radius, u32 color) {
++        for (int v = -radius; v <= radius; ++v)
++            for (int u = -radius; u <= radius; ++u)
++                if (u * u + v * v <= radius * radius + 1)
++                    put(x + u, y + v, color);
++    };
++    if (_pick == Pick::Species && !shown) { // Far away, a dot on each place; closer, the Pokémon itself
++        for (u32 i = 0; i < species.Wheres; ++i) {
++            const auto& where = wheres[species.FirstWhere + i];
++            const auto [x, y] = toScreen(where.X, where.Y);
++            if (scale >= 4)
++                DrawIcon(dst, stride, width, HEIGHT, x - int(HERO) / 2, y - int(HERO) + 4 - int(_frame / 16 % 2), _species, true);
++            else {
++                disc(x, y, &where == under ? 7 : 5, DARK);
++                disc(x, y, &where == under ? 5 : 3, _frame / 20 % 2 ? GOLD : RED);
++            }
 +        }
++    }
++    else if (_pick == Pick::Spot) { // A ring where the click was
++        const auto [x, y] = toScreen(_pickX, _pickY);
++        const int radius = std::max(6, int(scale * .9f)) + int(_frame / 15 % 2);
++        for (int v = -radius - 1; v <= radius + 1; ++v)
++            for (int u = -radius - 1; u <= radius + 1; ++u) {
++                const float away = std::abs(std::hypot(float(u), float(v)) - radius);
++                if (away < 1.6f)
++                    put(x + u, y + v, away < .8f ? WHITE : DARK);
++            }
++    }
++
++    // The name of what's under the mouse, for a while
++    if (onMap && !_dragging && _still < 120 && left + mouseX >= 0 && top + mouseY >= 0) {
++        const u32 x = u32((left + mouseX) / scale), y = u32((top + mouseY) / scale);
++        if (x < scene.BlocksX * BLOCK && y < scene.BlocksY * BLOCK) {
++            const u32 which = under ? under->Map : reinterpret_cast<const u16*>(_file.data() + h.GroundAt + scene.Ground)[y / BLOCK * scene.BlocksX + x / BLOCK];
++            const auto* label = reinterpret_cast<const u32*>(_file.data() + h.LabelsAt) + which * 2;
++            if (which > 0 && which < h.MapCount)
++                Label(dst, stride, width, mouseX, mouseY, label[0], label[1]);
++        }
++    }
++
++    DrawList(nds, dst + WIDTH, stride, pointed);
 +    if (count > 0) {
-+        if (!opened && (fresh & (1 << 8) || (clicked && onPage)))
-+            _page = (_page + 1) % count;
-+        else if (!opened && fresh & (1 << 9))
-+            _page = (_page + count - 1) % count;
 +        _page = std::min(_page, count - 1);
 +        DrawPage(dst + width, stride, first + _page);
 +    }
@@ -2077,10 +2506,10 @@ index 0000000..2eade8d
 +}
 diff --git a/src/libretro/render/worldmap.hpp b/src/libretro/render/worldmap.hpp
 new file mode 100644
-index 0000000..831ba7e
+index 0000000..02e38f9
 --- /dev/null
 +++ b/src/libretro/render/worldmap.hpp
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,97 @@
 +// The game's world seen from above, with a guide. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#pragma once
@@ -2097,7 +2526,8 @@ index 0000000..831ba7e
 +namespace MelonDsDs {
 +    /// While the game shows its own map (in the Pokégear or for Fly), takes the place of the big screen,
 +    /// which has little on it: a detailed drawing of the world that follows the game's cursor, and pages
-+    /// about the selected place. Fliperama draws both from the user's ROM (mundo.go and guia.go).
++    /// about the selected place. Above the game's own map goes a list of the Pokémon that can be caught.
++    /// Fliperama draws everything from the user's ROM (mundo.go, guia.go and captura.go).
 +    /// It only reads the console's memory, never changes it.
 +    class WorldMap {
 +    public:
@@ -2118,8 +2548,12 @@ index 0000000..831ba7e
 +            uint32_t Height; ///< In half steps
 +        };
 +
-+        /// Draws WIDTH x HEIGHT pixels if the game's map is open. The mouse zooms (a click on the map),
-+        /// moves it around (dragging) and turns the page (a click on the guide); X, and L and R, zoom and turn too.
++        static constexpr unsigned LIST_WIDTH = 256;
++        static constexpr unsigned LIST_HEIGHT = 192;
++
++        /// If the game's map is open, draws WIDTH x HEIGHT pixels and, to the right of them, the list.
++        /// The wheel zooms the map, turns the page and scrolls the list. Dragging moves the map; a click on it
++        /// tells what lives there, and a click on a Pokémon shows where it is. X, and L and R, zoom and turn too.
 +        void Draw(const melonDS::NDS& nds, uint32_t* dst, size_t stride, const Player& player, int mouseX, int mouseY, bool pressed) noexcept;
 +
 +    private:
@@ -2128,7 +2562,17 @@ index 0000000..831ba7e
 +        [[nodiscard]] bool Check(const melonDS::NDS& nds) const noexcept;
 +        void DrawPlayer(uint32_t* dst, size_t stride, int width, int x, int y, unsigned facing, bool girl) const noexcept;
 +        /// The legendary Pokémon that roam, on the routes where they are now. If what's shown isn't the world, just in a corner
-+        void DrawRoamers(const melonDS::NDS& nds, uint32_t* dst, size_t stride, int width, int left, int top, int scale, bool inWorld) const noexcept;
++        void DrawRoamers(const melonDS::NDS& nds, uint32_t* dst, size_t stride, int width, int left, int top, float scale, bool inWorld) const noexcept;
++        void DrawList(const melonDS::NDS& nds, uint32_t* dst, size_t stride, int pointed) const noexcept;
++        void Write(uint32_t* dst, size_t stride, int width, int height, int x, int y, uint32_t name, uint32_t length, uint32_t color) const noexcept;
++        /// A name in a box next to the mouse
++        void Label(uint32_t* dst, size_t stride, int width, int x, int y, uint32_t name, uint32_t length) const noexcept;
++        void DrawIcon(uint32_t* dst, size_t stride, int width, int height, int x, int y, unsigned index, bool outline) const noexcept;
++        void Choose(const melonDS::NDS& nds, unsigned species, int width) noexcept;
++        /// Shows what there is on a step of the map: in the grass, in the water, on a tree or, elsewhere, in the whole place
++        void Inspect(unsigned x, unsigned y, bool closely) noexcept;
++        [[nodiscard]] unsigned Ground(unsigned x, unsigned y) const noexcept;
++        void GoTo(float x, float y) noexcept;
 +        void DrawPage(uint32_t* dst, size_t stride, unsigned page) const noexcept;
 +
 +        std::vector<uint8_t> _file {};
@@ -2137,10 +2581,12 @@ index 0000000..831ba7e
 +        bool _ready = false;
 +        unsigned _wait = 0; ///< Frames until looking for the file again
 +        bool _open = false;
-+        unsigned _zoom = 0; ///< 0 is the farthest; stays when the map is closed
++        unsigned _zoom = 2; ///< 0 is the closest; stays when the map is closed
++        unsigned _placeZoom = 2; ///< The same, for the places with maps of their own
 +        bool _dragging = false, _dragged = false;
 +        int _dragX = 0, _dragY = 0; ///< Where the mouse was
-+        float _awayX = 0, _awayY = 0; ///< How far from the cursor the mouse has taken the view, in steps
++        int _mouseX = 0, _mouseY = 0;
++        unsigned _still = 0; ///< Frames since the mouse moved
 +        uint32_t _position = 0; ///< The game's cursor
 +        bool _gameZoomed = false;
 +        bool _wasPressed = false;
@@ -2150,6 +2596,14 @@ index 0000000..831ba7e
 +        unsigned _page = 0;
 +        uint32_t _scene = 0; ///< What's being shown: the world, or a place with a map of its own
 +        float _x = 0, _y = 0; ///< What's in the middle, in steps
++        float _wantedX = 0, _wantedY = 0; ///< Where it's going
++        enum class Pick { Cursor, Spot, Species } _pick = Pick::Cursor; ///< What the guide is about: the game's cursor or a click
++        unsigned _pickFirst = 0, _pickCount = 0; ///< Its pages
++        int _pickX = 0, _pickY = 0;
++        unsigned _species = 0; ///< Row in the list
++        std::vector<uint8_t> _glow {}; ///< For each map, what shines on it: a bit for each kind of ground
++        int _scroll = 0; ///< First row in the list
++        unsigned _trainer = 0; ///< Last digit of the trainer's number: it decides which trees have Pokémon
 +        unsigned _frame = 0;
 +    };
 +}

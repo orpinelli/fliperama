@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"sort"
 	"sync"
 	"time"
 )
@@ -52,10 +54,10 @@ func (a *App) prepararMundo(rom string) {
 
 const (
 	passoMundo   = 16 // pontos por passo no maior tamanho, o do próprio jogo
-	tamanhos     = 3  // cada um com a metade do anterior
+	tamanhos     = 7  // cada um com a metade do anterior; no menor, o mundo inteiro cabe na tela
 	ladoLadrilho = 32
-	formatoMundo = "FLMUND03" // o mesmo que o núcleo espera (worldmap.cpp)
-	versaoMundo  = 3          // muda quando o desenho ou o guia mudarem
+	formatoMundo = "FLMUND04" // o mesmo que o núcleo espera (worldmap.cpp)
+	versaoMundo  = 4          // muda quando o desenho ou o guia mudarem
 )
 
 // mundoDaROM monta o arquivo. Devolve nil se o jogo não for o esperado ou se jaTem disser que não é
@@ -96,8 +98,12 @@ func mundoDaROM(caminho string, jaTem func(marca []byte) bool) (saida []byte, er
 	if err != nil {
 		return nil, err
 	}
+	capturas, err := g.capturas(r)
+	if err != nil {
+		return nil, err
+	}
 	// cenas: o mundo, no mapa 0, e os lugares que têm um mapa só deles
-	var cenas, indices bytes.Buffer
+	var cenas, indices, chaos bytes.Buffer
 	d := &deposito{unicos: map[ladrilho]uint32{}}
 	cena := func(mapa int) error {
 		fundo := coresGuia[corFundo]
@@ -113,12 +119,26 @@ func mundoDaROM(caminho string, jaTem func(marca []byte) bool) (saida []byte, er
 			binary.Write(&cenas, binary.LittleEndian, uint32(indices.Len()))
 			indices.Write(x)
 		}
+		binary.Write(&cenas, binary.LittleEndian, uint32(chaos.Len()))
+		binary.Write(&chaos, binary.LittleEndian, m.mapas)
+		chao, err := m.chao(g)
+		if err != nil {
+			return err
+		}
+		chaos.Write(chao)
+		for chaos.Len()&3 != 0 {
+			chaos.WriteByte(0)
+		}
 		return nil
 	}
 	if err = cena(0); err != nil {
 		return nil, err
 	}
 	pontos, nomesPontos, err := m.esconderijos(g)
+	if err != nil {
+		return nil, err
+	}
+	lugar, daqui, err := m.lugarDeCada(g, tabLugares)
 	if err != nil {
 		return nil, err
 	}
@@ -138,25 +158,128 @@ func mundoDaROM(caminho string, jaTem func(marca []byte) bool) (saida []byte, er
 		}
 	}
 
+	// as espécies que dá para pegar, na ordem da Pokédex
+	var especies []int
+	for e := range capturas {
+		especies = append(especies, e)
+	}
+	sort.Ints(especies)
+	ordem := map[uint32]uint32{}
+	for i, e := range especies {
+		ordem[uint32(e)] = uint32(i)
+	}
+
 	// páginas: uma lista por mapa, na ordem da tabela de lugares
-	var lugares, paginas, desenhos bytes.Buffer
-	nPaginas, nLug := 0, 0
+	var lugares, paginas, desenhos, ligas bytes.Buffer
+	nPaginas, nLug, nLigas := 0, 0, 0
+	guardar := func(ps []*pagina) (primeira, quantas uint16) {
+		primeira, quantas = uint16(nPaginas), uint16(len(ps))
+		nPaginas += len(ps)
+		for _, p := range ps {
+			b := p.encolher()
+			inicio := uint32(nLigas)
+			for _, l := range p.ligas {
+				tipo, valor := uint16(0), l.valor
+				if l.pokemon {
+					i, ok := ordem[valor]
+					if !ok {
+						continue
+					}
+					tipo, valor = 1, i
+				}
+				binary.Write(&ligas, binary.LittleEndian, []uint16{uint16(l.de), uint16(l.ate), tipo, 0, uint16(valor), uint16(valor >> 16)})
+				nLigas++
+			}
+			binary.Write(&paginas, binary.LittleEndian, []uint32{uint32(desenhos.Len()), uint32(len(b)), inicio, uint32(nLigas) - inicio})
+			desenhos.Write(b)
+		}
+		return
+	}
 	feito = map[int]bool{}
+	doGrupo := map[byte][2]uint16{}
+	por := func(mapa int, p [2]uint16) {
+		feito[mapa] = true
+		nLug++
+		binary.Write(&lugares, binary.LittleEndian, []uint16{uint16(mapa), p[0], p[1], 0})
+	}
 	for i := 0; i < nLugares; i++ {
 		mapa := int(le16(tabLugares, i*16))
 		if feito[mapa] {
 			continue
 		}
-		feito[mapa] = true
-		nLug++
-		ps := g.lugar(mapa)
-		binary.Write(&lugares, binary.LittleEndian, []uint16{uint16(mapa), uint16(nPaginas), uint16(len(ps)), 0})
-		nPaginas += len(ps)
-		for _, p := range ps {
-			b := p.encolher()
-			binary.Write(&paginas, binary.LittleEndian, []uint32{uint32(desenhos.Len()), uint32(len(b))})
-			desenhos.Write(b)
+		primeira, quantas := guardar(g.lugar(mapa))
+		por(mapa, [2]uint16{primeira, quantas})
+		if grupo := m.cabecalhos[mapa*24+18]; doGrupo[grupo][1] == 0 {
+			doGrupo[grupo] = [2]uint16{primeira, quantas}
 		}
+	}
+	// o que cerca os caminhos não é de mapa nenhum
+	g.paginas, g.figura, g.titulo = nil, 0, g.l.letras("Fora do caminho")
+	g.folha()
+	g.texto("Não dá para chegar aqui.")
+	primeira, quantas := guardar(g.paginas)
+	por(0, [2]uint16{primeira, quantas})
+	// o que aparece ao clicar no mato, na água, nas árvores ou em outro canto de cada mapa do mundo
+	var detalhes bytes.Buffer
+	nDetalhes := 0
+	for mapa := 0; mapa < nMapas; mapa++ {
+		if !daqui[mapa] {
+			continue
+		}
+		if p, ok := doGrupo[m.cabecalhos[mapa*24+18]]; ok && !feito[mapa] {
+			por(mapa, p)
+		}
+	}
+	for mapa := 0; mapa < nMapas; mapa++ {
+		if !feito[mapa] || mapa == 0 {
+			continue
+		}
+		for tipo := noMato; tipo <= emNenhuma; tipo++ {
+			if ps := g.detalhe(mapa, tipo); len(ps) > 0 {
+				primeira, quantas := guardar(ps)
+				binary.Write(&detalhes, binary.LittleEndian, []uint16{uint16(mapa), uint16(tipo), primeira, quantas})
+				nDetalhes++
+			}
+		}
+	}
+
+	// nomes escritos no mapa: o de cada mapa do jogo e o de cada Pokémon
+	var nomes, rotulos, bichos, ondes bytes.Buffer
+	escrever := func(t []int) (pos, larg uint32) {
+		pos, larg = uint32(nomes.Len()), uint32(g.l.largura(t))
+		nomes.Write(g.l.desenhar(t))
+		return
+	}
+	nomes.Write(nomesPontos)
+	var doNome [256][2]uint32
+	for i := range doNome {
+		if i < len(g.nomes) {
+			doNome[i][0], doNome[i][1] = escrever(g.nomes[i])
+		}
+	}
+	for mapa := 0; mapa < nMapas; mapa++ {
+		binary.Write(&rotulos, binary.LittleEndian, doNome[m.cabecalhos[mapa*24+18]])
+	}
+	a, b := escrever(g.l.letras("Dá para capturar:"))
+	binary.Write(&rotulos, binary.LittleEndian, []uint32{a, b})
+	var figuras []byte
+	for _, e := range especies {
+		ps, pts := g.paginasDe(e, capturas[e], lugar)
+		primeira, quantas := guardar(ps)
+		a, b := escrever(g.pokemon[e])
+		binary.Write(&bichos, binary.LittleEndian, []uint16{uint16(e), primeira, quantas, uint16(b)})
+		binary.Write(&bichos, binary.LittleEndian, []uint32{a, uint32(ondes.Len() / 8), uint32(len(pts))})
+		for _, p := range pts {
+			binary.Write(&ondes, binary.LittleEndian, []uint16{uint16(p.mapa), uint16(p.x), uint16(p.z), uint16(p.chao)})
+		}
+		figuras = append(figuras, g.icones[e*1024:][:1024]...)
+	}
+	if nPaginas > 65535 {
+		return nil, errors.New("páginas demais")
+	}
+	var arvores []byte
+	for _, l := range tiposDeArvore {
+		arvores = append(arvores, l[:]...)
 	}
 	herois, err := desenhoDosHerois(r)
 	if err != nil {
@@ -172,11 +295,13 @@ func mundoDaROM(caminho string, jaTem func(marca []byte) bool) (saida []byte, er
 			soltos = binary.LittleEndian.AppendUint32(soltos, cor)
 		}
 	}
-	const tamCab = 32 + 19*4
+	const tamCab = 32 + 32*4
 	pos := uint32(tamCab)
 	secao := func(n int) uint32 { x := pos; pos += uint32(n+3) &^ 3; return x }
-	partes := [][]byte{paleta, lugares.Bytes(), paginas.Bytes(), desenhos.Bytes(), cenas.Bytes(), indices.Bytes(), d.pontos.Bytes(), herois, soltos, pontos, nomesPontos}
-	campos := []uint32{passoMundo, uint32(cenas.Len() / 24), larguraGuia, alturaGuia, uint32(nLug), uint32(nPaginas), uint32(len(d.unicos)), uint32(len(pontos) / 12)}
+	partes := [][]byte{paleta, lugares.Bytes(), paginas.Bytes(), desenhos.Bytes(), cenas.Bytes(), indices.Bytes(), d.pontos.Bytes(), herois, soltos, pontos, nomes.Bytes(),
+		detalhes.Bytes(), ligas.Bytes(), chaos.Bytes(), rotulos.Bytes(), bichos.Bytes(), ondes.Bytes(), figuras, arvores}
+	campos := []uint32{passoMundo, uint32(cenas.Len() / 44), larguraGuia, alturaGuia, uint32(nLug), uint32(nPaginas), uint32(len(d.unicos)), uint32(len(pontos) / 12),
+		uint32(nDetalhes), uint32(nLigas), nMapas, uint32(len(especies)), uint32(ondes.Len() / 8)}
 	for _, x := range partes {
 		campos = append(campos, secao(len(x)))
 	}
@@ -302,18 +427,25 @@ func (m *mundo) ladrilhos(d *deposito, fundo uint32) (mapas [tamanhos][]byte, er
 	}
 	for k := range mapas {
 		pontos := lado >> k
-		q := pontos / ladoLadrilho
-		mapas[k] = make([]byte, n*q*q*4)
-		for i := range prontos {
-			for j := 0; j < q*q; j++ {
-				l := vazio
-				if b := prontos[i][k]; b != nil {
-					for y := 0; y < ladoLadrilho; y++ {
-						copy(l[y*ladoLadrilho:(y+1)*ladoLadrilho], b[(j/q*ladoLadrilho+y)*pontos+j%q*ladoLadrilho:])
+		// junta a cena inteira e corta; nos tamanhos menores, um quadrado pega vários blocos
+		l, a := (m.l*pontos+ladoLadrilho-1)/ladoLadrilho, (m.a*pontos+ladoLadrilho-1)/ladoLadrilho
+		mapas[k] = make([]byte, l*a*4)
+		for j := 0; j < l*a; j++ {
+			quadro := vazio
+			for y := 0; y < ladoLadrilho; y++ {
+				py := j/l*ladoLadrilho + y
+				for x := 0; x < ladoLadrilho; {
+					px := j%l*ladoLadrilho + x
+					n := min(ladoLadrilho-x, pontos-px%pontos)
+					if px < m.l*pontos && py < m.a*pontos {
+						if b := prontos[py/pontos*m.l+px/pontos][k]; b != nil {
+							copy(quadro[y*ladoLadrilho+x:][:n], b[py%pontos*pontos+px%pontos:])
+						}
 					}
+					x += n
 				}
-				binary.LittleEndian.PutUint32(mapas[k][((i/m.l*q+j/q)*m.l*q+i%m.l*q+j%q)*4:], d.guardar(l))
 			}
+			binary.LittleEndian.PutUint32(mapas[k][j*4:], d.guardar(quadro))
 		}
 	}
 	return mapas, nil
@@ -370,6 +502,74 @@ func (m *mundo) esconderijos(g *guia) (pontos, nomes []byte, err error) {
 		nomes = append(nomes, g.l.desenhar(nome)...)
 	}
 	return pontos, nomes, nil
+}
+
+// lugarDeCada descobre onde mostrar cada mapa do jogo: no mato, na água ou nas árvores dele, se fizer
+// parte do mundo; senão, na entrada. Devolve também quais fazem parte.
+func (m *mundo) lugarDeCada(g *guia, tabLugares []byte) (func(mapa, tipo int) (x, z int, ok bool), map[int]bool, error) {
+	chao, err := m.chao(g)
+	if err != nil {
+		return nil, nil, err
+	}
+	daqui := map[int]bool{}
+	passos := map[[2]int][][2]int{}
+	for i, c := range chao {
+		x, z := i%(m.l*32), i/(m.l*32)
+		mapa := int(m.mapas[z/32*m.l+x/32])
+		if mapa >= nMapas || m.blocos[z/32*m.l+x/32] == semBloco {
+			continue
+		}
+		daqui[mapa] = true
+		tipo := 0
+		switch {
+		case c == chaoMato:
+			tipo = noMato
+		case c == chaoAgua:
+			tipo = naAgua
+		case c >= chaoFormas:
+			tipo = naComum
+		}
+		passos[[2]int{mapa, tipo}] = append(passos[[2]int{mapa, tipo}], [2]int{x, z})
+	}
+	meio := map[[2]int][2]int{}
+	for k, l := range passos {
+		sx, sz := 0, 0
+		for _, p := range l {
+			sx, sz = sx+p[0], sz+p[1]
+		}
+		sx, sz = sx/len(l), sz/len(l)
+		perto := math.MaxInt
+		for _, p := range l {
+			if d := (p[0]-sx)*(p[0]-sx) + (p[1]-sz)*(p[1]-sz); d < perto {
+				meio[k], perto = p, d
+			}
+		}
+	}
+	cabecalhos := m.cabecalhos
+	return func(mapa, tipo int) (int, int, bool) {
+		if tipo > naComum {
+			tipo = naComum
+		}
+		if daqui[mapa] {
+			for _, t := range []int{tipo, 0, noMato, naAgua, naComum} {
+				if p, ok := meio[[2]int{mapa, t}]; ok {
+					return p[0], p[1], true
+				}
+			}
+		}
+		grupo := int(cabecalhos[mapa*24+18])
+		for i := 0; i < nLugares; i++ { // o lugar no mapa do Pokégear
+			l := tabLugares[i*16:]
+			outro := int(cabecalhos[int(le16(l, 0))*24+18])
+			if outro == grupo || slices.Contains(vizinhos[outro], grupo) {
+				return int(l[2])*32 + int(l[4]&15)*16, (int(l[3])-2)*32 + int(l[4]>>4)*16, true
+			}
+		}
+		if bits := le16(cabecalhos, mapa*24+2); bits>>4&63 != 0 || bits>>10 != 0 {
+			return int(bits>>4&63)*32 + 16, int(bits>>10)*32 + 16, true
+		}
+		return 0, 0, false
+	}, daqui, nil
 }
 
 // altura é a do ponto mais alto do terreno em um lugar.
