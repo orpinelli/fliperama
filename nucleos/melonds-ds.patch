@@ -23,10 +23,10 @@ index d8b1062..fbac337 100644
      retro/dirent.cpp
 diff --git a/src/libretro/core/autopilot.cpp b/src/libretro/core/autopilot.cpp
 new file mode 100644
-index 0000000..c20e929
+index 0000000..80d4319
 --- /dev/null
 +++ b/src/libretro/core/autopilot.cpp
-@@ -0,0 +1,419 @@
+@@ -0,0 +1,498 @@
 +// Plays a game's minigames by itself. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "autopilot.hpp"
@@ -372,13 +372,92 @@ index 0000000..c20e929
 +    return step < 6 ? Point { Between(_from.X, _to.X, step, 6), Between(_from.Y, _to.Y, step, 6), _from.On } : Point {};
 +}
 +
++/// Flips every 2 and 3 of the board, which wins the round, and starts the next one. Answers if the minigame is on.
++bool MelonDsDs::Autopilot::VoltorbFlip(NDS& nds, bool on, bool playerTouching) noexcept {
++    // The game keeps the function of the current application (VoltorbFlipAppData in pret/pokeheartgold)
++    constexpr u32 FIELD = 0x021D4158, MAIN = 0x021E8361, WORKFLOW = 0x23C, GAME = 0x244;
++    enum Step : u16 { MENU = 2, INFO = 3, BOARD = 8, MEMO_TOUCH = 13, MEMO_KEYS = 14, QUIT = 15 };
++    const u32 app = Read32(nds, Read32(nds, Read32(nds, FIELD)) + 4);
++    if (Read32(nds, app + 4) != MAIN) {
++        _flipping = false;
++        return false;
++    }
++    const u32 data = Read32(nds, app + 0x1C), flow = Read32(nds, data + WORKFLOW), board = Read32(nds, data + GAME);
++    if (!_flipping) {
++        _flipping = true;
++        _state = ~0u;
++        _handsOff = 0;
++    }
++    if (!InRam(data, 0x260) || !InRam(flow, 16) || !InRam(board, 0x180))
++        return true;
++    if (const u32 step = Read16(nds, flow + 8); step != _state) {
++        _state = step;
++        _frame = 0;
++    }
++    else {
++        _frame++;
++    }
++
++    // Any button or touch of the player's gives the game back for a few seconds
++    constexpr u32 KEYS = 0x000303FF; // Zero means pressed
++    if (playerTouching || (nds.KeyInput & KEYS) != KEYS)
++        _handsOff = 180;
++    else if (_handsOff)
++        _handsOff--;
++
++    Point pen;
++    if (on && !_handsOff && _frame >= 12) {
++        const u32 beat = _frame % 24;
++        switch (_state) {
++            case MENU: // "Play" is the first line
++                if (beat < 6)
++                    pen = { 196, 82, true };
++                break;
++            case BOARD:
++                for (u32 card = 0; card < 25 && beat < 6; card++) {
++                    const u32 at = board + card * 12, kind = Read32(nds, at);
++                    if ((kind == 2 || kind == 3) && Read32(nds, at + 8) == 0) {
++                        pen = { static_cast<int>(20 + card % 5 * 32), static_cast<int>(20 + card / 5 * 32), true };
++                        break;
++                    }
++                }
++                break;
++            case INFO:
++                if (beat < 4)
++                    nds.KeyInput &= ~2u; // B: back to the menu
++                break;
++            case MEMO_TOUCH: case MEMO_KEYS:
++                if (beat < 4)
++                    nds.KeyInput &= ~0x10000u; // X: closes the notes
++                break;
++            case QUIT: // The player asked to leave: the answer is theirs
++                break;
++            default:
++                if (beat < 4)
++                    nds.KeyInput &= ~1u; // A: moves the messages forward
++                break;
++        }
++    }
++    if (pen.On)
++        nds.TouchScreen(pen.X, pen.Y);
++    else if (_touching && !playerTouching)
++        nds.ReleaseScreen();
++    _touching = pen.On;
++    return true;
++}
++
 +void MelonDsDs::Autopilot::Update(NDS& nds, bool playerTouching) noexcept {
 +    autopilotSign = {};
 +    if (!nds.GetNDSCart() || memcmp(nds.GetNDSCart()->GetHeader().GameCode, "IPKE", 4) != 0)
 +        return;
 +    const bool modified = Read16(nds, 0x020890A8) == 0x2000; // The mod lets HM moves be forgotten
 +    Switch(modified);
-+    const bool on = _on[modified], found = Find(nds);
++    const bool on = _on[modified];
++    if (VoltorbFlip(nds, on, playerTouching)) {
++        autopilotSign = { true, on, true };
++        return;
++    }
++    const bool found = Find(nds);
 +    autopilotSign = { true, on, _news || found };
 +
 +    if (!found) {
@@ -448,10 +527,10 @@ index 0000000..c20e929
 +}
 diff --git a/src/libretro/core/autopilot.hpp b/src/libretro/core/autopilot.hpp
 new file mode 100644
-index 0000000..f778e4e
+index 0000000..e722b4a
 --- /dev/null
 +++ b/src/libretro/core/autopilot.hpp
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,66 @@
 +// Plays a game's minigames by itself. Added by Fliperama, https://github.com/orpinelli/fliperama
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#pragma once
@@ -464,7 +543,8 @@ index 0000000..f778e4e
 +}
 +
 +namespace MelonDsDs {
-+    /// The Pokéathlon of Pokémon HeartGold: the player picks the team and watches it compete.
++    /// Pokémon HeartGold. In the Voltorb Flip minigame it flips only the cards worth flipping, one round
++    /// after the other, for as long as it is on. In the Pokéathlon, the player picks the team and watches it compete.
 +    /// Some events are played by the game's own opponent logic, others with a virtual stylus.
 +    /// Touching the screen hands the control back for a few seconds.
 +    /// What to tell the player about the pilot; drawn above the map.
@@ -488,6 +568,7 @@ index 0000000..f778e4e
 +        bool Find(const melonDS::NDS& nds) noexcept;
 +        void Patch(melonDS::NDS& nds, bool on) noexcept;
 +        void Strengthen(melonDS::NDS& nds) noexcept;
++        bool VoltorbFlip(melonDS::NDS& nds, bool on, bool playerTouching) noexcept;
 +        void KeepFirst(melonDS::NDS& nds, bool lowerWins) noexcept;
 +        Point Hurdles(const melonDS::NDS& nds, uint32_t game) noexcept;
 +        Point Lamps(const melonDS::NDS& nds, uint32_t game) noexcept;
@@ -506,6 +587,7 @@ index 0000000..f778e4e
 +        uint32_t _wait = 0;     // frames until looking for the competition again
 +        uint32_t _handsOff = 0; // frames left with the player in control
 +        bool _touching = false;
++        bool _flipping = false;  // playing Voltorb Flip
 +
 +        // What each pilot remembers during an event
 +        Point _from {}, _to {};
