@@ -27,8 +27,9 @@ func jogoNaFrente(pid int) bool {
 	b, _ := os.ReadFile(os.Getenv("FLIPERAMA_ATRAS"))
 	return !strings.Contains(" "+string(b)+" ", fmt.Sprintf(" %d ", pid))
 }
-func mostrarFliperama()    { fmt.Println("mostrar fliperama") }
-func trazerJogo(*App, int) { fmt.Println("trazer jogo") }
+func vigiarCamadas(*App, *partida) {}
+func mostrarFliperama()            { fmt.Println("mostrar fliperama") }
+func trazerJogo(*App, int)         { fmt.Println("trazer jogo") }
 
 // fora do Windows só há testes: grava o cartão quando pedem e deixa o RetroArch mostrar o texto.
 func mostrarAviso(c *image.RGBA, _ int, _ time.Duration) error {

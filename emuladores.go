@@ -454,8 +454,7 @@ func (a *App) configRetroarch(s Sistema, vaga int) (string, error) {
 		linhas = append(linhas, `input_libretro_device_p1 = "769"`) // Wii Remote com Nunchuk
 	}
 	a.porta = portaLivre()
-	// quem pausa o jogo fora da frente é o Fliperama (vigiarFrente), que sabe quais devem continuar;
-	// cada "Salvar" cria um save novo; a lista abre quando o RetroArch grava uma captura em "pedido"
+	// quem pausa o jogo é o Fliperama (vigiarPausa); trocar de janela não pausa. Cada "Salvar" cria um save novo; a lista abre quando o RetroArch grava uma captura em "pedido"
 	linhas = append(linhas, `savestate_auto_index = "true"`, `savestate_max_keep = "0"`, `network_cmd_enable = "true"`, fmt.Sprintf(`network_cmd_port = "%d"`, a.porta), `pause_nonactive = "false"`, `pause_on_disconnect = "false"`,
 		`screenshot_directory = "`+p("emuladores", filepath.Base(a.dirPainel(vaga)), "pedido")+`"`, `screenshots_in_content_dir = "false"`, `sort_screenshots_by_content_enable = "false"`,
 		`video_gpu_screenshot = "false"`, `notification_show_save_state = "false"`, `notification_show_screenshot = "false"`, `notification_show_screenshot_flash = "0"`)

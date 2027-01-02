@@ -74,7 +74,7 @@ func (a *App) guardarRegistro(vaga int) {
 }
 
 // vigiarRegistro acompanha, até o jogo fechar, o que o RetroArch conta no registro dele: o volume
-// e o pedido para fechar o jogo.
+// e os botões "Sair", "Pausar" e "Ocultar".
 func (a *App) vigiarRegistro(p *partida) {
 	a.mu.Lock()
 	v := novoVolume(a.dados.volume())
@@ -128,7 +128,7 @@ func (a *App) vigiarRegistro(p *partida) {
 				tocou = true
 			}
 		}
-		if strings.Contains(resto[:fim], marcaSair) {
+		if strings.Contains(a.lerGravacao(p, resto[:fim]), marcaSair) {
 			a.pedirSair(p)
 		}
 		resto = resto[fim:]

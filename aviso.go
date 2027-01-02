@@ -1,23 +1,21 @@
 package main
 
 import (
-	"errors"
 	"image"
+	"image/color"
 	"image/draw"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
-// medidasAviso diz onde ficam a imagem do save (p) e a data (t) no cartão, e o tamanho de cada
-// letra da folha de letras. Tudo vem da tela do Fliperama, que desenha o cartão.
+// medidasAviso diz onde ficam a barra (v) e o fim do número (vt) no cartão do volume, e o tamanho de
+// cada letra da folha de letras. Tudo vem da tela do Fliperama, que desenha os cartões.
 type medidasAviso struct {
-	PX, PY, PW, PH int
-	TX, TY, CW, CH int
-	Letras         string
-	// cartão do volume: canto da barra e fim do número
+	CW, CH           int
+	Letras           string
 	VX, VY, VTX, VTY int
 }
 
@@ -30,68 +28,68 @@ func lerPNG(arq string) (image.Image, error) {
 	return png.Decode(f)
 }
 
-// cartaoSalvo monta o aviso de um save: a imagem do momento, a data e a hora.
-func (a *App) cartaoSalvo(p *partida, miniatura string, quando time.Time) (*image.RGBA, error) {
-	m := p.aviso
-	fundo, err := lerPNG(filepath.Join(a.dirPainel(p.vaga), "avisofundo.png"))
+// lerCartao lê um cartão do painel já no formato das janelas.
+func (a *App) lerCartao(p *partida, nome string) (*image.RGBA, error) {
+	i, err := lerPNG(filepath.Join(a.dirPainel(p.vaga), nome))
 	if err != nil {
 		return nil, err
 	}
-	letras, err := lerPNG(filepath.Join(a.dirPainel(p.vaga), "avisoletras.png"))
-	if err != nil {
-		return nil, err
-	}
-	foto, err := lerPNG(miniatura)
-	if err != nil {
-		return nil, err
-	}
-	if m.PW < 1 || m.PH < 1 || m.CW < 1 || foto.Bounds().Empty() {
-		return nil, errors.New("medidas do aviso inválidas")
-	}
-	c := image.NewRGBA(fundo.Bounds())
-	draw.Draw(c, c.Bounds(), fundo, fundo.Bounds().Min, draw.Src)
-	// imagem do save, inteira e centralizada no espaço dela
-	fb := foto.Bounds()
-	w, h := m.PW, m.PW*fb.Dy()/fb.Dx()
-	if h > m.PH {
-		w, h = m.PH*fb.Dx()/fb.Dy(), m.PH
-	}
-	ox, oy := m.PX+(m.PW-w)/2, m.PY+(m.PH-h)/2
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			c.Set(ox+x, oy+y, foto.At(fb.Min.X+x*fb.Dx()/w, fb.Min.Y+y*fb.Dy()/h))
-		}
-	}
-	x := m.TX
-	for _, r := range quando.Format("02/01/2006 15:04") {
-		if i := strings.IndexRune(m.Letras, r); i >= 0 {
-			draw.Draw(c, image.Rect(x, m.TY, x+m.CW, m.TY+m.CH), letras, image.Pt(i*m.CW, 0), draw.Src)
-		}
-		x += m.CW
-	}
+	c := image.NewRGBA(image.Rect(0, 0, i.Bounds().Dx(), i.Bounds().Dy()))
+	draw.Draw(c, c.Bounds(), i, i.Bounds().Min, draw.Src)
 	return c, nil
 }
 
-// cartaoComEspera tenta de novo enquanto o RetroArch ainda grava a imagem do save.
-func (a *App) cartaoComEspera(p *partida, s Save, quando time.Time) (*image.RGBA, error) {
-	c, err := a.cartaoSalvo(p, a.caminhoSave(p, s.N)+".png", quando)
-	for i := 0; i < 20 && err != nil; i++ {
-		time.Sleep(100 * time.Millisecond)
-		c, err = a.cartaoSalvo(p, a.caminhoSave(p, s.N)+".png", quando)
-	}
-	return c, err
-}
-
-// avisar mostra o cartão por cima do jogo, sem tirar o foco dele. Se não for possível, usa uma
-// mensagem de texto do próprio RetroArch.
-func (a *App) avisar(p *partida, s Save) {
-	quando := time.UnixMilli(s.Quando)
-	c, err := a.cartaoComEspera(p, s, quando)
+// avisar mostra por um instante, no canto do jogo, que ele foi salvo.
+func (a *App) avisar(p *partida) {
+	c, err := a.lerCartao(p, "avisosalvo.png")
 	if err == nil {
-		err = mostrarAviso(c, p.pid(), 4*time.Second)
+		err = mostrarAviso(c, p.pid(), 2*time.Second)
 	}
 	if err != nil {
 		a.log("aviso de save: %v", err)
-		p.ordem("SHOW_MSG Jogo salvo em " + quando.Format("02/01/2006 às 15:04"))
+		p.ordem("SHOW_MSG Salvo")
 	}
+}
+
+var (
+	luzLigado    = color.RGBA{70, 214, 110, 255}
+	luzDesligado = color.RGBA{236, 68, 78, 255}
+)
+
+// imagemLuz desenha a luz redonda do botão "Bot", com a borda suave.
+func imagemLuz(d int, cor color.RGBA) *image.RGBA {
+	c := image.NewRGBA(image.Rect(0, 0, d, d))
+	r := float64(d) / 2
+	for y := 0; y < d; y++ {
+		for x := 0; x < d; x++ {
+			f := min(1, max(0, r-math.Hypot(float64(x)+.5-r, float64(y)+.5-r)))
+			c.SetRGBA(x, y, color.RGBA{uint8(float64(cor.R) * f), uint8(float64(cor.G) * f), uint8(float64(cor.B) * f), uint8(255 * f)})
+		}
+	}
+	return c
+}
+
+// imagemPausa escurece o jogo e põe o cartão de "Jogo pausado" no meio.
+func imagemPausa(l, h int, cartao *image.RGBA) *image.RGBA {
+	c := image.NewRGBA(image.Rect(0, 0, l, h))
+	draw.Draw(c, c.Bounds(), image.NewUniform(color.RGBA{0, 0, 0, 170}), image.Point{}, draw.Src)
+	if cartao != nil {
+		b := cartao.Bounds()
+		draw.Draw(c, b.Add(image.Pt((l-b.Dx())/2, (h-b.Dy())/2)), cartao, image.Point{}, draw.Over)
+	}
+	return c
+}
+
+// botLigado lê a escolha que o núcleo do DS guarda: uma para o jogo original e outra para o mod, que
+// começa ligado.
+func (a *App) botLigado(p *partida) bool {
+	_, err := os.Stat(filepath.Join(a.base, "saves", p.sis, "atualizar", p.conteudo+".json"))
+	mod := err == nil
+	if b, err := os.ReadFile(filepath.Join(a.base, "bios", "fliperama-bot.txt")); err == nil && len(b) >= 2 {
+		if mod {
+			return b[1] == '1'
+		}
+		return b[0] == '1'
+	}
+	return mod
 }

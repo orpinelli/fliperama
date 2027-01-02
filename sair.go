@@ -1,6 +1,8 @@
 package main
 
 import (
+	"regexp"
+	"strconv"
 	"time"
 )
 
@@ -17,18 +19,25 @@ const (
 	marcaSair = "[Replay] "
 )
 
+// Pelo mesmo motivo, "Pausar" e "Ocultar" mudam o número da gravação, que o Fliperama também não
+// usa: um aumenta e o outro diminui, e o RetroArch escreve o número novo no registro. Ele começa em 0
+// e dá a volta entre -1 e 999.
+const botaoPausa = "replay_slot_increase"
+
+var reGravacao = regexp.MustCompile(`\[Replay\] [^\n]*: (-?\d+)`)
+
 type aberto struct {
-	ID    string `json:"id"`
-	Solto bool   `json:"solto"` // continua rodando em segundo plano
-	Retro bool   `json:"retro"`
-	Atual bool   `json:"atual"`
+	ID      string `json:"id"`
+	Pausado bool   `json:"pausado"`
+	Retro   bool   `json:"retro"`
+	Atual   bool   `json:"atual"`
 }
 
 // abertos lista os jogos abertos. Chamada com a.mu travado.
 func (a *App) abertos() []aberto {
 	l := []aberto{}
 	for _, p := range a.partidas {
-		l = append(l, aberto{p.id, p.solto.Load(), p.retro, p == a.partida})
+		l = append(l, aberto{p.id, p.pausado.Load(), p.retro, p == a.partida})
 	}
 	return l
 }
@@ -58,13 +67,13 @@ func (a *App) focar(id string) {
 	}
 }
 
-// soltar alterna entre pausar o jogo e deixá-lo rodando quando ele não está na frente.
-func (a *App) soltar(id string) {
+// alternarPausa pausa o jogo, ou o faz andar, a pedido do usuário.
+func (a *App) alternarPausa(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, p := range a.partidas {
 		if p.id == id {
-			p.solto.Store(!p.solto.Load())
+			p.pausado.Store(!p.pausado.Load())
 		}
 	}
 }
@@ -112,9 +121,32 @@ func (a *App) escolherOutro() {
 	mostrarFliperama()
 }
 
-// vigiarFrente pausa o jogo quando outra janela está na frente, salvo se ele estiver solto, e o faz
-// andar de novo quando volta.
-func (a *App) vigiarFrente(p *partida) {
+// lerGravacao entende os botões "Pausar" e "Ocultar" no registro do RetroArch, e devolve o que
+// sobra dele, para não confundir com o pedido de fechar.
+func (a *App) lerGravacao(p *partida, s string) string {
+	for _, m := range reGravacao.FindAllStringSubmatch(s, -1) {
+		n, _ := strconv.Atoi(m[1])
+		if d := (n - p.gravacao + 1001) % 1001; d > 0 && d < 500 {
+			p.pausado.Store(!p.pausado.Load())
+			a.log("pausa: %v", p.pausado.Load())
+		} else if d != 0 {
+			p.oculto.Store(!p.oculto.Load())
+		}
+		p.gravacao = n
+	}
+	return reGravacao.ReplaceAllString(s, "")
+}
+
+// perguntando diz se a lista de saves ou a pergunta de fechar está aberta sobre este jogo.
+func (a *App) perguntando(p *partida) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.partida == p && a.verSaves+a.verSair != 0
+}
+
+// vigiarPausa pausa o jogo quando o usuário pede e enquanto ele responde a uma pergunta do
+// Fliperama. Trocar de janela não pausa.
+func (a *App) vigiarPausa(p *partida) {
 	jaApareceu, pausei, pid := false, false, 0
 	for {
 		select {
@@ -127,7 +159,7 @@ func (a *App) vigiarFrente(p *partida) {
 		}
 		frente := jogoNaFrente(pid)
 		jaApareceu = jaApareceu || frente
-		if quer := jaApareceu && !frente && !p.solto.Load(); quer != pausei && p.pausar(quer) {
+		if quer := jaApareceu && (p.pausado.Load() || !frente && a.perguntando(p)); quer != pausei && p.pausar(quer) {
 			pausei = quer
 		}
 	}
@@ -135,12 +167,11 @@ func (a *App) vigiarFrente(p *partida) {
 
 // pausar pausa o jogo ou o faz andar. O RetroArch só tem a ordem que alterna entre os dois, e
 // perguntar como ele está (GET_STATUS) derruba alguns núcleos. Já "avançar um quadro" sempre termina
-// em pausa; depois dela, alternar sempre faz andar.
+// em pausa; depois dela, alternar sempre faz andar. A pausa dela, porém, não atende a botão nenhum:
+// para valer, é preciso alternar mais uma vez.
 func (p *partida) pausar(sim bool) bool {
-	if !p.atento() || p.ordem("FRAMEADVANCE") != nil || !p.atento() {
-		return false
-	}
-	return sim || p.ordem("PAUSE_TOGGLE") == nil && p.atento()
+	ok := p.atento() && p.ordem("FRAMEADVANCE") == nil && p.atento() && p.ordem("PAUSE_TOGGLE") == nil && p.atento()
+	return ok && (!sim || p.ordem("PAUSE_TOGGLE") == nil && p.atento())
 }
 
 // atento espera o RetroArch cumprir as ordens já dadas: ele as lê em sequência, e VERSION só responde.

@@ -83,12 +83,17 @@ func janelaAviso(img *image.RGBA, pid int, centro bool) (uintptr, error) {
 			tela = r
 		}
 	}
-	margem := (tela.Base - tela.Topo) / 40
+	margem := (tela.Base - tela.Topo) / 60
 	x, y := tela.Esq+margem, tela.Base-int32(h)-margem
 	if centro {
 		x = (tela.Esq + tela.Dir - int32(w)) / 2
 	}
+	return novaCamada(img, x, y)
+}
 
+// novaCamada abre uma janela com a imagem por cima de tudo, que não recebe cliques nem foco.
+func novaCamada(img *image.RGBA, x, y int32) (uintptr, error) {
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
 	// WS_EX_LAYERED | TRANSPARENT | TOPMOST | TOOLWINDOW | NOACTIVATE, estilo WS_POPUP
 	hwnd, _, err := user32.NewProc("CreateWindowExW").Call(0x00080000|0x20|0x8|0x80|0x08000000, uintptr(unsafe.Pointer(classeAviso())), 0, 0x80000000,
 		uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0, 0, 0, 0)
@@ -143,6 +148,79 @@ func pintarAviso(hwnd uintptr, img *image.RGBA, x, y int32) error {
 		return falhou("não foi possível desenhar o aviso")
 	}
 	return nil
+}
+
+func atenderMensagens() {
+	var m mensagem
+	for r := uintptr(1); r != 0; {
+		if r, _, _ = user32.NewProc("PeekMessageW").Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, 1); r != 0 {
+			user32.NewProc("DispatchMessageW").Call(uintptr(unsafe.Pointer(&m)))
+		}
+	}
+}
+
+// vigiarCamadas mantém sobre o jogo, só enquanto ele está na frente, a luz do botão "Bot" e o
+// escuro de quando está pausado.
+func vigiarCamadas(a *App, p *partida) {
+	runtime.LockOSThread() // as janelas pertencem a esta linha de execução
+	defer runtime.UnlockOSThread()
+	var luz, pausa uintptr
+	fechar := func(h *uintptr) {
+		if *h != 0 {
+			chamar("DestroyWindow", *h)
+			*h = 0
+		}
+	}
+	defer fechar(&luz)
+	defer fechar(&pausa)
+	acesa, falhou := false, false
+	for {
+		select {
+		case <-p.fim:
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+		atenderMensagens()
+		pid, t := p.pid(), retangulo{}
+		j := uintptr(0)
+		if jogoNaFrente(pid) {
+			j = janelaDoJogo(pid)
+		}
+		if j != 0 {
+			if r, _, _ := user32.NewProc("GetWindowRect").Call(j, uintptr(unsafe.Pointer(&t))); r == 0 || t.Dir-t.Esq < 300 {
+				j = 0
+			}
+		}
+		var err error
+		if d := p.sel.luz[2]; j == 0 || d < 4 || p.oculto.Load() {
+			fechar(&luz)
+		} else if on := a.botLigado(p); luz == 0 || on != acesa {
+			cor := luzDesligado
+			if on {
+				cor = luzLigado
+			}
+			x, y := t.Esq+int32(p.sel.luz[0]-d/2), t.Topo+int32(p.sel.luz[1]-d/2)
+			if acesa = on; luz == 0 {
+				luz, err = novaCamada(imagemLuz(d, cor), x, y)
+			} else {
+				err = pintarAviso(luz, imagemLuz(d, cor), x, y)
+			}
+		}
+		if j == 0 || !p.pausado.Load() {
+			fechar(&pausa)
+		} else if pausa == 0 && err == nil {
+			cartao, _ := a.lerCartao(p, "avisopausa.png")
+			topo := p.sel.barra
+			if p.oculto.Load() {
+				topo = 0
+			}
+			pausa, err = novaCamada(imagemPausa(int(t.Dir-t.Esq), int(t.Base-t.Topo)-topo, cartao), t.Esq, t.Topo+int32(topo))
+		}
+		if err != nil && !falhou {
+			falhou = true
+			a.log("sobre o jogo: %v", err)
+		}
+	}
 }
 
 type pedidoVolume struct {

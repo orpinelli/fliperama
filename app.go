@@ -361,7 +361,7 @@ func (a *App) rotas() http.Handler {
 	})
 	m.HandleFunc("POST /api/bluetooth", func(w http.ResponseWriter, r *http.Request) { abrir("ms-settings:bluetooth"); resp(w, true) })
 	m.HandleFunc("POST /api/continuar", func(w http.ResponseWriter, r *http.Request) { a.focar(corpo(r)); a.continuar(); resp(w, true) })
-	m.HandleFunc("POST /api/soltar", func(w http.ResponseWriter, r *http.Request) { a.soltar(corpo(r)); resp(w, true) })
+	m.HandleFunc("POST /api/pausar", func(w http.ResponseWriter, r *http.Request) { a.alternarPausa(corpo(r)); resp(w, true) })
 	m.HandleFunc("POST /api/outro", func(w http.ResponseWriter, r *http.Request) { a.escolherOutro(); resp(w, true) })
 	m.HandleFunc("POST /api/selecao", func(w http.ResponseWriter, r *http.Request) { a.mostrarSelecao(corpo(r)); resp(w, true) })
 	m.HandleFunc("POST /api/apagarsave", func(w http.ResponseWriter, r *http.Request) {

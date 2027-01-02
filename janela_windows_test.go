@@ -124,9 +124,63 @@ func TestListaPorCimaDoJogo(t *testing.T) {
 		if ocupado == "0s" && !jogoNaFrente(pid) {
 			t.Error("o jogo voltou e ficaria pausado")
 		}
+		// com um clique no jogo ele já é a janela em uso, mas o Fliperama ainda está por cima
+		if ocupado == "0s" {
+			rapido("abrir a lista de novo", func() { trazerFliperama(a, pid) })
+			ativar(jogo)
+			time.Sleep(200 * time.Millisecond)
+			rapido("voltar com um clique no jogo", func() { trazerJogo(a, pid) })
+			time.Sleep(200 * time.Millisecond)
+			for h := chamar("GetTopWindow", 0); h != jogo; h = chamar("GetWindow", h, 2) {
+				if h == hwndFliperama || h == 0 {
+					t.Error("o Fliperama ficou por cima do jogo")
+					break
+				}
+			}
+			if chamar("GetForegroundWindow") != jogo {
+				t.Error("o jogo perdeu o foco")
+			}
+			camadas(t, a, c, jogo)
+		}
 		c.Process.Kill()
 		c.Wait()
 	}
+}
+
+// A luz do "Bot" e o escuro da pausa aparecem por cima do jogo, sem tirar o foco dele.
+func camadas(t *testing.T, a *App, c *exec.Cmd, jogo uintptr) {
+	a.base = t.TempDir()
+	p := &partida{c: c, sis: "nds", conteudo: "J", fim: make(chan struct{}), sel: selecao{luz: [3]int{100, 20, 12}, barra: 45}}
+	acabou := make(chan bool)
+	go func() { vigiarCamadas(a, p); close(acabou) }()
+	quantas := func() (n int) {
+		time.Sleep(400 * time.Millisecond)
+		for h := chamar("GetTopWindow", 0); h != 0 && h != jogo; h = chamar("GetWindow", h, 2) {
+			var dono uint32
+			user32.NewProc("GetWindowThreadProcessId").Call(h, uintptr(unsafe.Pointer(&dono)))
+			if int(dono) == os.Getpid() && chamar("IsWindowVisible", h) != 0 {
+				n++
+			}
+		}
+		return n
+	}
+	if n := quantas(); n != 1 {
+		t.Errorf("só a luz deveria aparecer: %d janelas", n)
+	}
+	p.pausado.Store(true)
+	if n := quantas(); n != 2 {
+		t.Errorf("pausado, a luz e o escuro deveriam aparecer: %d janelas", n)
+	}
+	if chamar("GetForegroundWindow") != jogo {
+		t.Error("as camadas tiraram o foco do jogo")
+	}
+	p.oculto.Store(true)
+	p.pausado.Store(false)
+	if n := quantas(); n != 0 {
+		t.Errorf("sobraram %d janelas", n)
+	}
+	close(p.fim)
+	<-acabou
 }
 
 // Fechar a janela com um jogo aberto não pode encerrar o Fliperama.

@@ -236,15 +236,27 @@ func mostrarFliperama() {
 	ativar(hwndFliperama)
 }
 
-// trazerJogo devolve a tela ao emulador.
+// trazerJogo devolve a tela ao emulador. A janela do Fliperama vai para trás da do jogo: só deixar de
+// ficar por cima de todas a manteria na frente quando o jogo já é a janela em uso, como depois de um
+// clique nele.
 func trazerJogo(a *App, pid int) {
+	j := janelaDoJogo(pid)
+	atras := func() {
+		if hwndFliperama != 0 && j != 0 {
+			chamar("SetWindowPos", hwndFliperama, j, 0, 0, 0, 0, swpSoOrdem|swpNaoAtivar)
+		}
+	}
 	if hwndFliperama != 0 {
 		chamar("SetWindowPos", hwndFliperama, ^uintptr(1), 0, 0, 0, 0, swpSoOrdem|swpNaoAtivar)
 	}
-	if j := janelaDoJogo(pid); j != 0 {
-		a.log("de volta ao jogo: %v", ativar(j))
+	atras()
+	if j != 0 {
+		ok := ativar(j)
+		chamar("SetWindowPos", j, 0, 0, 0, 0, 0, swpSoOrdem|swpNaoAtivar)
+		a.log("de volta ao jogo: %v", ok)
 	}
 	voltarJanela()
+	atras()
 }
 
 var (

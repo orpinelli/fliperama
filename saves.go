@@ -24,7 +24,9 @@ type partida struct {
 	aviso     medidasAviso
 	sel       selecao
 	pediuSair time.Time     // último pedido para fechar
-	solto     atomic.Bool   // continua rodando quando outra janela está na frente
+	pausado   atomic.Bool   // o usuário pausou
+	oculto    atomic.Bool   // o usuário escondeu a barra de botões
+	gravacao  int           // último número lido por lerGravacao
 	versao    chan struct{} // o RetroArch respondeu
 	mu        sync.Mutex
 	c         *exec.Cmd
@@ -109,7 +111,8 @@ func (a *App) iniciar(c *exec.Cmd, s Sistema, j Jogo, vaga int) (*partida, error
 	if p.retro {
 		go p.ouvir()
 		go a.vigiarRegistro(p)
-		go a.vigiarFrente(p)
+		go a.vigiarPausa(p)
+		go vigiarCamadas(a, p)
 		go a.vigiarPedidos(p)
 	}
 	return p, nil
@@ -182,7 +185,8 @@ func (a *App) vigiarPedidos(p *partida) {
 			}(pedido)
 		}
 		if s, ok := p.saveNovo(a.savesDe(p)); ok {
-			go a.avisar(p, s)
+			a.log("save %d guardado", s.N)
+			go a.avisar(p)
 		}
 	}
 }
@@ -330,6 +334,7 @@ func (a *App) carregarSave(n string) error {
 	case <-p.resposta:
 	default:
 	}
+	p.pausado.Store(false)
 	a.continuar()
 	inicio, err := time.Now(), p.ordem("LOAD_STATE_SLOT "+n)
 	if err == nil {
@@ -368,7 +373,9 @@ type selecao struct {
 	X, Topo, Base int // canto esquerdo, topo e base do botão, em pontos da tela
 	L, A          int // tamanho pedido pela tela
 	pedido        int
-	centro        bool // no meio da tela, e não junto do botão
+	centro        bool   // no meio da tela, e não junto do botão
+	luz           [3]int // ver painel
+	barra         int
 }
 
 // mostrarSelecao é chamada pela tela quando a lista já está desenhada.

@@ -15,7 +15,7 @@ import (
 // atalhos do RetroArch que usam letras e atrapalhariam o jogo no teclado
 var atalhosOff = strings.Fields(`close_content reset hold_fast_forward toggle_slowmotion hold_slowmotion rewind pause_toggle frame_advance
  state_slot_increase state_slot_decrease record_replay halt_replay save_replay_checkpoint prev_replay_checkpoint
- next_replay_checkpoint replay_slot_increase replay_slot_decrease disk_eject_toggle disk_next disk_prev shader_toggle shader_hold shader_next shader_prev
+ next_replay_checkpoint replay_slot_decrease disk_eject_toggle disk_next disk_prev shader_toggle shader_hold shader_next shader_prev
  cheat_toggle cheat_index_plus cheat_index_minus recording_toggle streaming_toggle turbo_fire_toggle grab_mouse_toggle game_focus_toggle toggle_fullscreen
  desktop_menu_toggle swap_screens screen_layout_next toggle_vrr_runloop runahead_toggle preempt_toggle video_filter_toggle fps_toggle toggle_statistics ai_service
  netplay_ping_toggle netplay_host_toggle netplay_game_watch netplay_player_chat netplay_fade_chat_toggle overlay_next osk_toggle`)
@@ -49,7 +49,7 @@ var (
 
 // atalhos de dentro do jogo, com as teclas de fábrica
 var atalhosFabrica = map[string]string{"save_state": "f2", "screenshot": "f4", "volume_down": "f10", "volume_up": "f11", "audio_mute": "f9",
-	"toggle_fast_forward": "space", "menu_toggle": "f1", "exit_emulator": "escape"}
+	"toggle_fast_forward": "space", botaoPausa: "f8", "menu_toggle": "f1", "exit_emulator": "escape"}
 
 const chaveAtalhos = "atalhos" // no lugar do videogame, em Dados.Teclas
 
@@ -150,7 +150,7 @@ func (a *App) atalhos() map[string]string {
 }
 
 var nomeAtalho = map[string]string{"save_state": "Salvar", "screenshot": "Meus saves", "volume_down": "Diminuir o volume", "volume_up": "Aumentar o volume",
-	"audio_mute": "Mudo", "toggle_fast_forward": "Acelerar", "menu_toggle": "Menu do emulador", "exit_emulator": "Fechar o jogo"}
+	"audio_mute": "Mudo", "toggle_fast_forward": "Acelerar", botaoPausa: "Pausar", "menu_toggle": "Menu do emulador", "exit_emulator": "Fechar o jogo"}
 
 // mudarTecla troca a tecla de um botão. Se ela já era de outro botão do mesmo videogame, os
 // dois trocam entre si. Atalhos valem em todos os videogames, então não podem repetir nenhuma.
@@ -250,7 +250,7 @@ func teclasRetroarch(c Controle, atalhos map[string]string) []string {
 	}
 	l = append(l, `input_load_state = "nul"`)
 	l = append(l, `input_exit_emulator = "nul"`) // fechar passa pela confirmação do Fliperama (sair.go)
-	for _, n := range []string{"save_state", "screenshot", "volume_down", "volume_up", "audio_mute", "toggle_fast_forward", "menu_toggle"} {
+	for _, n := range []string{"save_state", "screenshot", "volume_down", "volume_up", "audio_mute", "toggle_fast_forward", botaoPausa, "menu_toggle"} {
 		l = append(l, fmt.Sprintf(`input_%s = "%s"`, n, atalhos[n]))
 	}
 	l = append(l, fmt.Sprintf(`input_%s = "%s"`, botaoSair, atalhos["exit_emulator"]))
