@@ -54,7 +54,8 @@ const (
 	passoMundo   = 16 // pontos por passo no maior tamanho, o do próprio jogo
 	tamanhos     = 3  // cada um com a metade do anterior
 	ladoLadrilho = 32
-	versaoMundo  = 3 // muda quando o desenho ou o guia mudarem
+	formatoMundo = "FLMUND03" // o mesmo que o núcleo espera (worldmap.cpp)
+	versaoMundo  = 3          // muda quando o desenho ou o guia mudarem
 )
 
 // mundoDaROM monta o arquivo. Devolve nil se o jogo não for o esperado ou se jaTem disser que não é
@@ -87,7 +88,7 @@ func mundoDaROM(caminho string, jaTem func(marca []byte) bool) (saida []byte, er
 	for _, b := range [][]byte{m.terreno, m.predios, g.l.textos, g.encontros, g.arvores, g.precos, prog[0xF0000:]} {
 		soma.Write(b)
 	}
-	marca := append([]byte("FLMUND03IPKE"), soma.Sum(nil)...)
+	marca := append([]byte(formatoMundo+"IPKE"), soma.Sum(nil)...)
 	if jaTem != nil && jaTem(marca) {
 		return nil, nil
 	}

@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"os"
 	"testing"
 )
@@ -64,5 +67,27 @@ func TestMundoInteiro(t *testing.T) {
 	}
 	if x, err := mundoDaROM(rom, func(marca []byte) bool { return string(marca) == string(b[:len(marca)]) }); x != nil || err != nil {
 		t.Fatal("montou de novo sem precisar", err)
+	}
+}
+
+// O núcleo que vai junto precisa ler os arquivos que esta versão do Fliperama faz.
+func TestNucleoLeOsMapas(t *testing.T) {
+	f, err := os.Open("nucleos/melondsds.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, formato := range []string{formatoMundo, "FLMAPA05"} {
+		if !bytes.Contains(b, []byte(formato)) {
+			t.Errorf("o núcleo não conhece o formato %s", formato)
+		}
 	}
 }

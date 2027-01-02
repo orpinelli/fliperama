@@ -1504,7 +1504,7 @@ index c08c753..fa61f97 100644
  
 diff --git a/src/libretro/render/worldmap.cpp b/src/libretro/render/worldmap.cpp
 new file mode 100644
-index 0000000..3a3a83a
+index 0000000..2eade8d
 --- /dev/null
 +++ b/src/libretro/render/worldmap.cpp
 @@ -0,0 +1,485 @@
@@ -1778,10 +1778,10 @@ index 0000000..3a3a83a
 +                if (solid(u, v))
 +                    put(px, py, pixels[v * HERO + u]);
 +                else {
-+                    bool near = false;
-+                    for (int q = 0; q < 25 && !near; ++q)
-+                        near = solid(u + q % 5 - 2, v + q / 5 - 2);
-+                    if (near)
++                    bool close = false;
++                    for (int q = 0; q < 25 && !close; ++q)
++                        close = solid(u + q % 5 - 2, v + q / 5 - 2);
++                    if (close)
 +                        put(px, py, GOLD);
 +                }
 +            }
